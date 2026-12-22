@@ -5900,6 +5900,7 @@ button.danger:hover:not(:disabled) { background: #c0392b; }
 }
 
 .yksheet-notes {
+  background-image: none;
   min-height: 168px;
   overflow-wrap: anywhere;
 }
@@ -9358,7 +9359,7 @@ button.danger:hover:not(:disabled) { background: #c0392b; }
     padding: 0 6px;
   }
   .yksheet-business { min-height: 176px; }
-  .yksheet-notes { min-height: 110px; }
+  .yksheet-notes { background: #fff; min-height: 110px; }
   .yksheet-anchor em,
   .yksheet-business em { color: #333; }
   .yksheet-fields div,
