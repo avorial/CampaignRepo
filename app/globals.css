@@ -9285,6 +9285,88 @@ button.danger:hover:not(:disabled) { background: #c0392b; }
   }
 }
 
+
+/* Yellow King Paris sheets use a clean, two-column paper layout. */
+@media print {
+  html:has(.reader-shell .yksheet),
+  body:has(.reader-shell .yksheet) {
+    background: #fff !important;
+    color: #111 !important;
+    margin: 0;
+  }
+
+  body:has(.reader-shell .yksheet) *:not(.yksheet, .yksheet *, :has(.yksheet)) {
+    display: none !important;
+  }
+
+  body:has(.reader-shell .yksheet) *:has(.yksheet) {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    contain: none !important;
+  }
+
+  body:has(.reader-shell .yksheet) *:has(.yksheet)::before,
+  body:has(.reader-shell .yksheet) *:has(.yksheet)::after {
+    content: none !important;
+  }
+
+  .yksheet {
+    background: #fff !important;
+    border: 1px solid #999;
+    box-shadow: none;
+    color: #111;
+    gap: 10px;
+    margin: 0;
+    padding: 14px;
+    font-size: 11pt;
+    line-height: 1.3;
+  }
+
+  .yksheet-head { gap: 4px; }
+  .yksheet-head h3 { font-size: 32pt; color: #333; }
+  .yksheet-head h4, .yksheet-panel h5 { font-size: 12pt; }
+  .yksheet-head div { border-color: #999; }
+  .yksheet-fields { gap: 4px; }
+  .yksheet-fields div { min-height: 24px; padding: 2px 6px; }
+  .yksheet-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .yksheet-panel { gap: 6px; align-content: start; }
+  .yksheet-lines li { min-height: 22px; padding: 2px 6px; }
+  .yksheet-pushes { margin: 4px 0; }
+  .yksheet-pushes strong { font-size: 11pt; }
+  .yksheet-pushes span { width: 18px; height: 18px; border: 1px solid #999; }
+  .yksheet-abilities { gap: 3px; }
+  .yksheet-abilities div { font-size: 11pt; grid-template-columns: minmax(0, 1fr) 36px; }
+  .yksheet-abilities b { min-height: 19px; }
+  .yksheet-fields div,
+  .yksheet-lines li,
+  .yksheet-abilities b { background: #fff; border-color: #aaa; border-bottom-width: 1px; }
+  .yksheet-anchor,
+  .yksheet-business {
+    background: repeating-linear-gradient(to bottom, #fff 0, #fff 21px, #bbb 22px);
+    line-height: 22px;
+    min-height: 66px;
+    padding: 0 6px;
+  }
+  .yksheet-business { min-height: 176px; }
+  .yksheet-notes { min-height: 110px; }
+  .yksheet-anchor em,
+  .yksheet-business em { color: #333; }
+  .yksheet-fields div,
+  .yksheet-lines li,
+  .yksheet-abilities div,
+  .yksheet-anchor { break-inside: avoid; }
+}
+
 /* ---- Print styles ---- */
 @media print {
   /* Hide navigation chrome */
