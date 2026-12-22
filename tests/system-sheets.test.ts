@@ -103,6 +103,25 @@ describe("Yellow King Paris sheet renderer", () => {
     expect(html).toContain("Mechanics (Focus)");
     expect(html).not.toContain("yellow-king-paris-sheet");
     expect(html).not.toContain("&lt;section");
+    expect(html).toContain("Player Notes");
+    expect(html).toContain('class="yksheet-anchor yksheet-notes"');
+  });
+
+  it("renders multiline player notes in player view and hides GM notes", () => {
+    const content = fence("yellow-king-paris-sheet", [
+      "name: Bruce Carter",
+      "playerNotes: |",
+      "  Follow up with Tooms.",
+      "",
+      "  Ask about <the mirror>."
+    ].join("\n")) + "\n\n:::gm\n## GM Notes\n\nSecret clue.\n:::\n";
+    const playerHtml = renderMarkdown(content, "player");
+    expect(playerHtml).toContain("Player Notes");
+    expect(playerHtml).toContain("Follow up with Tooms.");
+    expect(playerHtml).toContain("&lt;the mirror&gt;");
+    expect(playerHtml).toMatch(/Follow up with Tooms\.\s*Ask about/);
+    expect(playerHtml).not.toContain("Secret clue.");
+    expect(renderMarkdown(content, "gm")).toContain("Secret clue.");
   });
 });
 
