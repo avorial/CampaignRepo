@@ -9364,7 +9364,10 @@ button.danger:hover:not(:disabled) { background: #c0392b; }
   .yksheet-fields div,
   .yksheet-lines li,
   .yksheet-abilities div,
-  .yksheet-anchor { break-inside: avoid; }
+  .yksheet-anchor:not(.yksheet-notes) { break-inside: avoid; }
+
+  .yksheet-notes { break-inside: auto; }
+  .yksheet-notes em { break-after: avoid; }
 }
 
 /* ---- Print styles ---- */
