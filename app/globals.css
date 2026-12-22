@@ -5899,6 +5899,11 @@ button.danger:hover:not(:disabled) { background: #c0392b; }
   min-height: 316px;
 }
 
+.yksheet-notes {
+  min-height: 168px;
+  overflow-wrap: anywhere;
+}
+
 .yksheet-anchor em,
 .yksheet-business em {
   display: block;

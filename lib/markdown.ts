@@ -910,6 +910,7 @@ function renderYellowKingParisSheetHtml(rawInput: string) {
       <div class="yksheet-business"><em>That Deuced Peculiar Business</em><p>${escapeHtml(String(raw.peculiarBusiness || raw.business || raw.thatDeucedPeculiarBusiness || ""))}</p></div>
     </section>
   </div>
+  <div class="yksheet-anchor yksheet-notes"><em>Player Notes</em><p>${escapeHtml(String(raw.playerNotes ?? raw.player_notes ?? "")).replace(/\r?\n/g, "&#10;")}</p></div>
 </section>`;
 }
 
