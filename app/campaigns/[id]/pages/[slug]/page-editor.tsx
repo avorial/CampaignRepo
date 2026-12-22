@@ -1200,6 +1200,7 @@ notes: ""
   const isSwordChronicle = campaign.gameType === "Sword Chronicle";
   const canUseSwordChronicleSheet = isSwordChronicle && isCharacterOrNpc;
   const hasPrintableSheet = /```(?:traveller-sheet|dnd-sheet|wod-sheet|sword-chronicle-sheet)\b/.test(content);
+  const hasYellowKingSheet = /```yellow-king-paris-sheet\b/.test(content);
 
   // Ancestor chain (breadcrumbs) + cycle-safe parent options.
   const pageBySlug = new Map(knownPages.map((p) => [p.slug, p]));
@@ -1275,6 +1276,7 @@ notes: ""
                 <Share2 size={17} />
               </button>
             )}
+            {hasYellowKingSheet && !showHistory && <button type="button" className="secondary" onClick={() => window.print()} title="Print or save this character sheet as PDF"><Printer size={16} aria-hidden="true" /> Print Sheet</button>}
             {canManage && <button type="button" onClick={() => setIsEditing(true)}><Pencil size={16} aria-hidden="true" />Edit page</button>}
             {canManage && <details className="article-more">
               <summary title="More page actions" aria-label="More page actions"><MoreHorizontal size={18} /></summary>
