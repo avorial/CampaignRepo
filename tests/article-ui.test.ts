@@ -12,6 +12,7 @@ let root: Root;
 let container: HTMLDivElement;
 
 beforeEach(() => {
+  localStorage.clear();
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement("div");
   document.body.append(container);
@@ -48,6 +49,33 @@ describe("article image interaction", () => {
     await act(async () => container.querySelector("img")!.click());
     expect(click).toHaveBeenCalledOnce();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+});
+
+describe("Paris sheet point tracking", () => {
+  const sheet = '<section data-yk-sheet="Bruce"><input type="checkbox" data-yk-dot="Athletics:0" aria-label="Athletics point 1 spent"><b>3</b></section>';
+  it("restores spent dots after a rerender without changing the ability rating", async () => {
+    await act(async () => root.render(createElement(ArticleContent, { html: sheet })));
+    await act(async () => container.querySelector("input")!.click());
+    expect(container.querySelector("input")!.checked).toBe(true);
+    await act(async () => root.render(createElement(ArticleContent, { html: sheet + "\n" })));
+    expect(container.querySelector("input")!.checked).toBe(true);
+    expect(container.querySelector("b")?.textContent).toBe("3");
+    await act(async () => container.querySelector("input")!.click());
+    await act(async () => root.render(createElement(ArticleContent, { html: sheet })));
+    expect(container.querySelector("input")!.checked).toBe(false);
+  });
+
+  it("keeps different sheets independent and tolerates unavailable browser storage", async () => {
+    await act(async () => root.render(createElement(ArticleContent, { html: sheet + sheet.replace('data-yk-sheet="Bruce"', 'data-yk-sheet="Other"') })));
+    const dots = container.querySelectorAll("input");
+    await act(async () => dots[0].click());
+    expect(dots[1].checked).toBe(false);
+    const save = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Storage unavailable"); });
+    try {
+      await act(async () => dots[1].click());
+      expect(dots[1].checked).toBe(true);
+    } finally { save.mockRestore(); }
   });
 });
 

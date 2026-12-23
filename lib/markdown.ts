@@ -882,7 +882,7 @@ function renderYellowKingParisSheetHtml(rawInput: string) {
   ).join("");
   const pushesHtml = Array.from({ length: Math.max(0, pushes) }, () => `<span></span>`).join("");
 
-  return `<section class="yksheet">
+  return `<section class="yksheet" data-yk-sheet="${escapeHtml(JSON.stringify([raw.name || "", raw.player || ""]))}">
   <header class="yksheet-head">
     <h3>Paris</h3>
     <div></div>
@@ -901,7 +901,7 @@ function renderYellowKingParisSheetHtml(rawInput: string) {
       <div class="yksheet-pushes"><strong>Pushes (${pushes}):</strong>${pushesHtml}</div>
       <h5>General Abilities</h5>
       <div class="yksheet-abilities">
-        ${generalNames.map((label) => `<div><span>${escapeHtml(label)}</span><b>${escapeHtml(ratingFor(label))}</b></div>`).join("")}
+        ${generalNames.map((label) => `<div class="yksheet-ability"><span class="yksheet-ability-name">${escapeHtml(label)}</span><span class="yksheet-ability-pool" role="group" aria-label="${escapeHtml(label)} spent points">${Array.from({ length: 7 }, (_, index) => `<input class="yksheet-spend-dot" type="checkbox" data-yk-dot="${escapeHtml(label)}:${index}" aria-label="${escapeHtml(label)} point ${index + 1} spent" />`).join("")}</span><b>${escapeHtml(ratingFor(label))}</b></div>`).join("")}
       </div>
     </section>
     <section class="yksheet-panel">

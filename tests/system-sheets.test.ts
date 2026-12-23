@@ -123,6 +123,16 @@ describe("Yellow King Paris sheet renderer", () => {
     expect(playerHtml).not.toContain("Secret clue.");
     expect(renderMarkdown(content, "gm")).toContain("Secret clue.");
   });
+
+  it("adds seven empty spend dots per general ability without changing ratings or pushes", () => {
+    expect((html.match(/class="yksheet-spend-dot"/g) || [])).toHaveLength(70);
+    expect((html.match(/class="yksheet-ability-pool"/g) || [])).toHaveLength(10);
+    expect(html).not.toContain("checked=");
+    expect(html).toContain('aria-label="Athletics (Physical) point 7 spent"');
+    expect(html).toMatch(/Athletics \(Physical\)[\s\S]*?<b>3<\/b>/);
+    expect(html).toMatch(/Mechanics \(Focus\)[\s\S]*?<b>7<\/b>/);
+    expect(html).toContain('Pushes (2):</strong><span></span><span></span>');
+  });
 });
 
 describe("demo library coverage", () => {
