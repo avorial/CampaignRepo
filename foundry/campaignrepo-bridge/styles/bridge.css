@@ -21,11 +21,13 @@
 .campaignrepo-bridge .crb-card em { font-style: normal; font-size: 13px; color: #f0c668; }
 .campaignrepo-bridge .crb-picker { overflow: hidden; }
 .campaignrepo-bridge .crb-picker header { display: flex; align-items: center; gap: 12px; }
-.campaignrepo-bridge .crb-tools { display: flex; gap: 8px; }
+.campaignrepo-bridge .crb-tools { display: flex; flex-wrap: wrap; gap: 8px; }
 .campaignrepo-bridge .crb-tools input { flex: 1; min-width: 100px; }
-.campaignrepo-bridge .crb-tools select { width: auto; max-width: 170px; }
+.campaignrepo-bridge .crb-tools select { width: auto; max-width: 210px; }
 .campaignrepo-bridge .crb-list { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid rgba(155, 120, 220, .18); border-radius: 6px; }
 .campaignrepo-bridge .crb-row { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid rgba(155, 120, 220, .12); cursor: pointer; }
+.campaignrepo-bridge .crb-pictured { grid-template-columns: 24px 40px 1fr auto; }
+.campaignrepo-bridge .crb-thumb { display: block; width: 40px; height: 40px; border: 0; border-radius: 6px; object-fit: cover; object-position: top; background: #181028; }
 .campaignrepo-bridge .crb-row[hidden] { display: none; }
 .campaignrepo-bridge .crb-row:hover { background: #181028; }
 .campaignrepo-bridge .crb-row strong, .campaignrepo-bridge .crb-row small { display: block; }
@@ -35,6 +37,7 @@
 .campaignrepo-bridge .crb-row em.crb-edited { color: #ff8a8a; }
 .campaignrepo-bridge .crb-empty { padding: 16px; color: #b8a9cf; }
 .campaignrepo-bridge footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.campaignrepo-bridge .crb-options { display: grid; gap: 4px; }
 .campaignrepo-bridge footer label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .campaignrepo-bridge .crb-error { color: #ff8a8a; }
 .campaignrepo-bridge .crb-notes ul { max-height: 240px; overflow-y: auto; }

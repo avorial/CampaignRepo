@@ -256,6 +256,29 @@ skip:
 - Results are repeatable. `--redo` refreshes generated blocks, but never one you have edited.
 - The [Foundry module](foundry/campaignrepo-bridge/README.md) fills in actors from these blocks.
 
+### Traveller ships
+
+A `traveller-ship` block shows a ship's figures, systems, software and crew positions. The Foundry module can write one from a ship you already have, or build a ship from one.
+
+````yaml
+```traveller-ship
+name: The Lark
+class: A2S
+tl: 12
+tons: 200
+hull: 80
+armour: 4
+thrust: 3
+jump: 2
+power: 150
+fuel: 42
+cargo: 61
+systems:
+  - { name: M-Drive, kind: m-drive, rating: 3, tons: 6, power: 60 }
+crew: [Pilot, Engineer]
+```
+````
+
 ### Visibility and Reviews
 
 A page must be both `visibility: players` and `approvalStatus: approved` to appear in player views. GM-only blocks, protected summary text, source-import metadata, and hidden relationships are stripped from player reads. Keep private motives and scene instructions inside `:::gm` blocks; Health flags explicitly labeled private sections left outside those blocks.
@@ -292,7 +315,7 @@ always-running queue worker or cross-process execution lease.
 
 The import/export hub supports character JSON, Foundry actors and journals, Obsidian, Notion, Google Docs exports, CSV, Roll20, LegendKeeper, World Anvil, and other supported world/journal exports. Imported character sources can be retained for comparison during later updates.
 
-To go the other way, the [CampaignRepo Bridge](foundry/campaignrepo-bridge/README.md) module for Foundry VTT lets you pick scenes, actors, items, journals and roll tables from a campaign and add or update them in your world.
+To go the other way, the [CampaignRepo Bridge](foundry/campaignrepo-bridge/README.md) module for Foundry VTT lets you pick scenes, actors, items, journals and roll tables from a campaign and add or update them in your world. It can also send Traveller stats from Foundry back to the wiki.
 
 Export a campaign as ZIP or JSON to preserve its content and settings. Back up the application database separately: it contains accounts, access controls, App configuration, and other server state that is not part of a campaign repository.
 

@@ -1,4 +1,5 @@
 import { MODULE_ID, hash } from "./ids.mjs";
+import { repoFolder } from "./catalog.mjs";
 import { matchByName } from "./match.mjs";
 
 export const KINDS = {
@@ -24,6 +25,36 @@ export const tokenPicture = (doc) => doc.prototypeToken?.texture?.src;
 
 /** Before 0.2.1 an update gave an actor its picture but left the token without one. */
 const lacksTokenPicture = (doc, flags) => Boolean(flags.img) && flags.token === undefined && doc.img === flags.img && isStockPicture(tokenPicture(doc));
+
+const PART_NAMES = { name: "new name", summary: "summary changed", picture: "new picture", text: "text changed", gm: "GM notes changed",
+  visible: "who can read it changed", pins: "pins changed", map: "new map picture (swap it by hand)" };
+
+/** In a few words, what is different in the wiki since this was last imported. */
+export function whatChanged(kind, entry, doc) {
+  const flags = doc?.flags?.[MODULE_ID], now = entry.parts, was = flags?.parts;
+  if (!now || !flags) return [];
+  if (was) {
+    const out = Object.keys(now).filter((key) => (now[key] ?? null) !== (was[key] ?? null))
+      .map((key) => key !== "stats" ? PART_NAMES[key] : !was.stats ? "stats added" : now.stats ? "stats changed" : "stats removed");
+    return out.length || kind !== "actors" ? out : lacksTokenPicture(doc, flags) ? ["token picture"] : out;
+  }
+  // Imported before 0.3.0, which did not record each part, so say only what is certain.
+  if (kind !== "actors" && kind !== "items") return [];
+  if (flags.hash === entry.hash) return ["token picture"];
+  if (now.stats && flags.hash === hash([entry.name, entry.summary, now.picture])) return ["stats added"];
+  return [flags.name !== entry.name && "new name", entry.img && !flags.img && "new picture"].filter(Boolean);
+}
+
+/** Tokens already on scenes that still show an old wiki picture or none. Hand-picked images are not included. */
+export function staleSceneTokens(scenes, doc, repo) {
+  const flags = doc.flags?.[MODULE_ID], img = flags?.img;
+  if (!flags?.slug || !img || tokenPicture(doc) !== img) return [];
+  const fromWiki = (src) => src.startsWith(`${repoFolder(repo)}/`) || src.startsWith(`https://raw.githubusercontent.com/${repo}/`);
+  return [...scenes].flatMap((scene) => {
+    const tokens = [...(scene.tokens ?? [])].filter((token) => token.actorId === doc.id && token.texture?.src !== img && (isStockPicture(token.texture?.src) || fromWiki(token.texture.src)));
+    return tokens.length ? [{ scene, tokens }] : [];
+  });
+}
 
 /**
  * Decide what each catalog entry would do. Statuses:
@@ -53,9 +84,11 @@ export function compare(kind, entries, collection) {
     const row = { kind, id, entry, name: entry.name, docs: doc ? [doc] : [] };
     if (doc) {
       const flags = doc.flags[MODULE_ID];
-      if (flags.hash === entry.hash) return { ...row, status: kind === "actors" && lacksTokenPicture(doc, flags) ? "update" : "current" };
+      const newerStats = flags.parts && entry.parts?.stats && flags.parts.stats !== entry.parts.stats;
+      const changes = whatChanged(kind, entry, doc);
+      if (flags.hash === entry.hash && !newerStats) return kind === "actors" && lacksTokenPicture(doc, flags) ? { ...row, changes, status: "update" } : { ...row, status: "current" };
       const edited = fingerprint[kind] && flags.local !== fingerprint[kind](doc, entry);
-      return { ...row, status: edited ? "edited" : "update" };
+      return { ...row, changes, status: edited ? "edited" : "update" };
     }
     if (connected.has(id)) return { ...row, status: "current", docs: connected.get(id) };
     if (linked.has(entry.slug)) return { ...row, status: "link", docs: linked.get(entry.slug) };

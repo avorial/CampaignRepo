@@ -1203,7 +1203,7 @@ notes: ""
   const canUseWoDSheet = isWoD && (frontmatter.category === "character" || frontmatter.category === "npc");
   const isSwordChronicle = campaign.gameType === "Sword Chronicle";
   const canUseSwordChronicleSheet = isSwordChronicle && isCharacterOrNpc;
-  const hasPrintableSheet = /```(?:traveller-sheet|dnd-sheet|wod-sheet|sword-chronicle-sheet)\b/.test(content);
+  const hasPrintableSheet = /```(?:traveller-sheet|traveller-ship|dnd-sheet|wod-sheet|sword-chronicle-sheet)\b/.test(content);
   const hasYellowKingSheet = /```yellow-king-paris-sheet\b/.test(content);
 
   // Ancestor chain (breadcrumbs) + cycle-safe parent options.

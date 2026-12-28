@@ -1,6 +1,6 @@
 # CampaignRepo Bridge for Foundry VTT
 
-Pick scenes, actors, items, journals and roll tables from a CampaignRepo wiki and add or update them in your Foundry world.
+Pick scenes, actors, items, journals and roll tables from a CampaignRepo wiki and add or update them in your Foundry world. In a Mongoose Traveller 2e world you can also send characters, NPCs and ships back to the wiki.
 
 ## Install
 
@@ -23,11 +23,28 @@ Needs Foundry 13 or 14. Back up your world before the first import.
 
 Each world remembers one campaign repository.
 
+The list can be sorted by what needs doing, newest in the wiki, name or type, and filtered to only new, only changed, or added to the wiki this week. Each entry says what changed since you imported it.
+
+Two options in the Actors list are off until you tick them:
+
+- **Replace their stats with the wiki's.** For actors this module made. It asks first, and items you added yourself stay.
+- **Also update their tokens on scenes.** Changes tokens showing an old wiki picture or none. Images you picked yourself stay.
+
+## Send stats to the wiki
+
+**Send stats to the wiki** lists the Traveller characters, NPCs and ships that belong to a wiki page and what each page would gain. The chosen ones are saved to GitHub as one commit, after you confirm.
+
+- It needs a GitHub access token with read and write access to the repository's contents.
+- Only the stat block is replaced. A page without one gets it at the end: in the open for characters and vehicles, inside a `:::gm` block for everyone else.
+- If a page changed on GitHub since you opened the window, nothing is sent.
+- A ship's current damage is not sent. In CampaignRepo, choose **Refresh repo** afterwards.
+
 | In CampaignRepo | In Foundry |
 | --- | --- |
 | Maps | Scenes, with pins that open the matching journal |
 | Characters, NPCs, creatures, vehicles | Actors |
 | Items | Items |
+| Pages tagged `roster`, and people pages with two or more people filed under them | Journals only, since they are lists |
 | Any wiki page | A journal. `:::gm` and `:::secret` blocks go on a separate "GM Notes" page |
 | Tables whose first column is a die, such as `d6` or `d66` | Roll tables |
 
@@ -36,9 +53,9 @@ Pictures are copied into the `campaignrepo` folder of Foundry's user data.
 ## What an import will not change
 
 - **Actors you already have.** One with the same name is connected to its wiki page and gets a **Wiki** button on its sheet. Nothing else about it changes.
-- **Stats.** They are filled in once: when the module creates an actor, or later if the actor it created is still completely blank. Other updates only refresh the name, picture and description, and only where you have not changed them.
+- **Stats.** They are filled in once: when the module creates an actor, or later if the actor it created is still completely blank. After that they change only if you tick the option above. Other updates only refresh the name, picture and description, and only where you have not changed them.
 - **Journals and roll tables edited in Foundry.** They are marked "Edited here" and replaced only if you tick them and confirm.
-- **Pictures.** An update changes an actor's picture and its token image only where you have not chosen your own. Tokens already placed on a scene keep the image they have.
+- **Pictures.** An update changes an actor's picture and its token image only where you have not chosen your own. Tokens already placed on a scene keep the image they have unless you tick the option above.
 - **Your scenes.** Tokens, walls, lights, your own notes and any pin you dragged stay as they are.
 
 Pages removed from the wiki are not deleted from Foundry.
@@ -47,9 +64,9 @@ Pages removed from the wiki are not deleted from Foundry.
 
 - Stats are filled in for the Mongoose Traveller 2e system (`mgt2e`) from a page's `traveller-sheet` block, including one inside a `:::gm` block. Imported actors are closed to players, so hidden stats stay hidden. Everything else arrives with the game system's default stats.
 - New weapons are given a likely skill (slug, energy, blade or bludgeon). Check it on the item.
-- To replace stats an actor already has with the wiki's, delete the actor in Foundry and import it again.
+- Ships are read from a page's `traveller-ship` block. Vehicles have no stat block yet.
 - Hidden pages and GM Notes are closed to players in Foundry's interface. Treat that as keeping honest players honest, not as strong security. If the GitHub repository is public, players can also read it there.
-- A private repository needs a GitHub access token with read-only access to its contents. It is kept in your browser, not in the world.
+- A private repository needs a GitHub access token. Read-only access to its contents is enough unless you send stats. It is kept in your browser, not in the world.
 
 ## For developers
 

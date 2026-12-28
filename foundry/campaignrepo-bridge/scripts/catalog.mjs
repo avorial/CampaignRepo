@@ -3,6 +3,9 @@ import { findRollTables } from "./tables.mjs";
 
 export const ACTOR_TYPES = ["character", "npc", "creature", "vehicle"];
 const MEDIA_ROOT = "campaignrepo";
+/** What a stat block says that Foundry would use, so notes and portraits do not count as new stats. */
+const STAT_KEYS = ["species", "speciesTraits", "traits", "career", "rank", "homeworld", "age", "credits", "characteristics", "skills", "weapons", "armour", "equipment", "gear", "items"];
+const statsHash = ({ sheet, ship }) => sheet ? hash(STAT_KEYS.map((key) => sheet[key] ?? null)) : ship ? hash(ship) : null;
 
 export const repoFolder = (repo) => `${MEDIA_ROOT}/${repo.toLowerCase().replace(/[^a-z0-9-]+/g, "-")}`;
 
@@ -39,6 +42,9 @@ export async function buildCatalog(snapshot, wiki, readAll) {
   const pagePaths = snapshot.list("wiki/pages", ".md"), mapPaths = snapshot.list("wiki/maps", ".json");
   if (!pagePaths.length) throw new Error(`${repo} has no wiki pages, so it does not look like a CampaignRepo campaign.`);
   const hasConfig = files.has("wiki/campaign.yaml");
+  let added = new Map();
+  try { added = await snapshot.recentlyAdded?.() ?? added; }
+  catch (error) { console.warn("campaignrepo-bridge | could not tell which pages are new", error); }
   const texts = await readAll([...pagePaths, ...mapPaths, ...(hasConfig ? ["wiki/campaign.yaml"] : [])]);
 
   let config = {};
@@ -102,9 +108,10 @@ export async function buildCatalog(snapshot, wiki, readAll) {
     // Foundry prints the page title itself, so drop a matching first heading.
     const body = page.content.replace(/^\s*#\s+(.+?)\s*(?:\r?\n|$)/, (line, title) => title.trim() === fm.name.trim() ? "" : line);
     const visibleBody = wiki.stripGmBlocks(body);
-    const openSheet = readTravellerSheet(visibleBody, wiki, slug, warnings);
+    const openSheet = readBlock("traveller-sheet", visibleBody, wiki, slug, warnings);
     // Stats kept in a GM block still fill the actor, which only the GM can open.
-    const sheet = openSheet ?? readTravellerSheet(body, wiki, slug, warnings);
+    const sheet = openSheet ?? readBlock("traveller-sheet", body, wiki, slug, warnings);
+    const openShip = readBlock("traveller-ship", visibleBody, wiki, slug, warnings), ship = openShip ?? readBlock("traveller-ship", body, wiki, slug, warnings);
     const cover = fm.cover && !/^https?:/i.test(fm.cover) ? mediaPath(fm.cover) : null;
     let playerHtml = render(body, slug, media);
     if (cover && !visibleBody.includes(cover.slice("wiki/media/".length))) {
@@ -121,23 +128,32 @@ export async function buildCatalog(snapshot, wiki, readAll) {
       slug, name: fm.name, type: fm.category, tags: fm.tags ?? [], aliases: fm.aliases ?? [], summary: fm.summary ?? "",
       visible: isPublic(page), approved: fm.approvalStatus === "approved",
       muted: wiki.isMutedPage(fm.tags, fm.category, muted),
-      sheet, portrait, media: [...media], body,
+      sheet, ship, openStats: Boolean(openSheet ?? openShip), portrait, media: [...media], body, added: added.get(`wiki/pages/${slug}.md`) ?? null,
       playerHtml: wrap(playerHtml || "<p></p>"), gmHtml: gmHtml && wrap(gmHtml),
       entryId: entryId(slug), pageId: mainPageId(slug), gmPageId: stableId(repo, "gm-notes", slug)
     };
   });
 
-  const journals = pages.map((page) => ({ ...page, hash: hash([page.name, page.playerHtml, page.gmHtml, page.visible]) }));
+  const journals = pages.map((page) => ({ ...page, hash: hash([page.name, page.playerHtml, page.gmHtml, page.visible]),
+    parts: { name: page.name, text: hash(page.playerHtml), gm: page.gmHtml ? hash(page.gmHtml) : null, visible: page.visible } }));
+  // A page that only lists people is worth reading, but it is not somebody to put on a map.
+  const isPerson = (type) => type === "npc" || type === "character";
+  const childCount = new Map();
+  for (const { frontmatter: fm } of parsed) {
+    if (fm.parent && isPerson(fm.category)) { const at = wiki.resolveTarget(aliasMap, String(fm.parent)); childCount.set(at, (childCount.get(at) ?? 0) + 1); }
+  }
+  const isGroup = (page) => isPerson(page.type) && !page.sheet && (page.tags.includes("roster") || (childCount.get(page.slug) ?? 0) >= 2);
   const documentEntry = (kind) => (page) => ({
     ...page, id: stableId(repo, kind, page.slug),
     img: page.portrait && mediaTarget(repo, page.portrait.slice("wiki/media/".length)),
     media: page.portrait ? [page.portrait] : [],
+    parts: { name: page.name, summary: page.summary, picture: page.portrait ? files.get(page.portrait) : null, stats: kind === "actor" ? statsHash(page) : null },
     // "stats" marks a page that has gained a stat block, so blank actors are offered it.
-    hash: hash([page.name, page.summary, page.portrait && files.get(page.portrait), ...(kind === "actor" && page.sheet ? ["stats"] : [])])
+    hash: hash([page.name, page.summary, page.portrait && files.get(page.portrait), ...(kind === "actor" && (page.sheet || page.ship) ? ["stats"] : [])])
   });
 
   const tables = pages.flatMap((page) => findRollTables(page, page.body.replace(/:::(?:gm|secret[^\n]*)?/g, ""),
-    (cell) => render(cell, page.slug, new Set()).replace(/^\s*<p>([\s\S]*?)<\/p>\s*$/, "$1").trim(), repo));
+    (cell) => render(cell, page.slug, new Set()).replace(/^\s*<p>([\s\S]*?)<\/p>\s*$/, "$1").trim(), repo).map((table) => ({ ...table, added: page.added })));
 
   const scenes = [];
   for (const path of mapPaths) {
@@ -154,19 +170,20 @@ export async function buildCatalog(snapshot, wiki, readAll) {
           label: pin.label || page?.frontmatter.name || "" };
       });
       scenes.push({ slug, name: map.name || slug, id: stableId(repo, "scene", slug), levelId: stableId(repo, "level", slug), aliases: [], pins,
-        img: mediaTarget(repo, image.slice("wiki/media/".length)), media: [image], hash: hash([map.name, pins, files.get(image)]) });
+        img: mediaTarget(repo, image.slice("wiki/media/".length)), media: [image], hash: hash([map.name, pins, files.get(image)]),
+        added: added.get(path) ?? null, parts: { name: map.name || slug, pins: hash(pins), map: files.get(image) } });
     } catch (error) { warnings.push(`Map ${slug} was skipped: ${error.message}`); }
   }
 
   return {
     repo, name: config.name || repo.split("/")[1], commit: snapshot.commit, warnings: [...new Set(warnings)], scenes, journals, tables,
-    actors: pages.filter((p) => ACTOR_TYPES.includes(p.type)).map(documentEntry("actor")),
+    actors: pages.filter((p) => ACTOR_TYPES.includes(p.type) && !isGroup(p)).map(documentEntry("actor")),
     items: pages.filter((p) => p.type === "item").map(documentEntry("item"))
   };
 }
 
-function readTravellerSheet(body, wiki, slug, warnings) {
-  const block = /```traveller-sheet\s*\n([\s\S]*?)```/.exec(body);
+function readBlock(fence, body, wiki, slug, warnings) {
+  const block = new RegExp(`\`\`\`${fence}\\s*\\n([\\s\\S]*?)\`\`\``).exec(body);
   if (!block) return null;
   try { return wiki.yaml.parse(block[1]) ?? null; }
   catch (error) {

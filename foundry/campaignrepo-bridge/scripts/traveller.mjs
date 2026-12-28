@@ -1,12 +1,12 @@
 // Turns a CampaignRepo `traveller-sheet` block into actor data for the mgt2e system.
 
-const SPECIALITY_ALIASES = {
+export const SPECIALITY_ALIASES = {
   manportable: "portable", anglic: "galanglic", mdrive: "mDrive", jdrive: "jDrive"
 };
-const squash = (text) => String(text ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+export const squash = (text) => String(text ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
-function toLevel(value) {
+export function toLevel(value) {
   if (value === null || value === undefined || value === "") return null;
   const n = Number.parseInt(value, 10);
   return Number.isFinite(n) ? n : null;
@@ -69,7 +69,7 @@ export function buildCharacteristics(raw, baseCharacteristics) {
   return out;
 }
 
-function entries(raw) {
+export function entries(raw) {
   if (Array.isArray(raw)) {
     return raw.map((item) => typeof item === "string" ? { name: item, parts: [] }
       : item && { name: item.name ?? item.item, quantity: item.quantity, parts: [item.damage ?? item.protection, item.range, item.notes].filter((p) => p != null && p !== "").map(String) })
@@ -84,7 +84,7 @@ function entries(raw) {
 }
 
 /** "3D", "2D+2" and "4D6" all become dice Foundry can roll. */
-function damageFormula(text) {
+export function damageFormula(text) {
   const match = /^(\d+)\s*D(?:6)?\s*([+-]\s*\d+)?/i.exec(String(text ?? "").trim());
   return match ? `${match[1]}D6${(match[2] ?? "").replace(/\s/g, "")}` : null;
 }
@@ -120,6 +120,7 @@ function buildItems(sheet) {
  */
 export function isBlank(actor, baseCharacteristics) {
   if ([...(actor.items ?? [])].length) return false;
+  if (actor.type === "spacecraft") return !Number(actor.system?.spacecraft?.mdrive) && !Number(actor.system?.spacecraft?.jdrive);
   if (Object.values(actor.system?.skills ?? {}).some((skill) => skill?.trained || skill?.value > 0)) return false;
   return ["STR", "DEX", "END", "INT", "EDU", "SOC"].every((key) => {
     const value = actor.system?.characteristics?.[key]?.value;

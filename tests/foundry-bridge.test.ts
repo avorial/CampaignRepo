@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import { installFakeFoundry, memoryRepo } from "./helpers/fake-foundry.mjs";
 
 const moduleDir = path.resolve(__dirname, "../foundry/campaignrepo-bridge");
-let wiki, buildCatalog, compare, Importer, parseRepo, RepoSnapshot, matchByName, buildSkills, travellerActor, world;
+let send, ship, staleSceneTokens, wiki, buildCatalog, compare, Importer, parseRepo, RepoSnapshot, matchByName, buildSkills, travellerActor, world;
 
 beforeAll(async () => {
   // The shipped browser bundle looks for a window when it loads.
@@ -15,7 +15,9 @@ beforeAll(async () => {
   Object.assign(globalThis, { window, document: window.document });
   wiki = await import("../foundry/campaignrepo-bridge/scripts/vendor/renderer.mjs");
   ({ buildCatalog } = await import("../foundry/campaignrepo-bridge/scripts/catalog.mjs"));
-  ({ compare } = await import("../foundry/campaignrepo-bridge/scripts/compare.mjs"));
+  ({ compare, staleSceneTokens } = await import("../foundry/campaignrepo-bridge/scripts/compare.mjs"));
+  send = await import("../foundry/campaignrepo-bridge/scripts/send.mjs");
+  ship = await import("../foundry/campaignrepo-bridge/scripts/ship.mjs");
   ({ Importer } = await import("../foundry/campaignrepo-bridge/scripts/apply.mjs"));
   ({ parseRepo, RepoSnapshot } = await import("../foundry/campaignrepo-bridge/scripts/github.mjs"));
   ({ matchByName } = await import("../foundry/campaignrepo-bridge/scripts/match.mjs"));
@@ -282,6 +284,223 @@ describe("actors", () => {
     const report = await importRows(base, await catalogOf(base), "actors", ["Mara", "Pilot (Ann)"]);
     expect(report.problems).toEqual([]);
     expect([...world.actors].map((a) => a.type).sort()).toEqual(["hero", "npc"]);
+  });
+});
+
+const sheetBlock = (yaml) => `\n:::gm\n## Traveller Stats\n\n\`\`\`traveller-sheet\n${yaml}\n\`\`\`\n:::\n`;
+const mara = (yaml, body = "Plain.") => ({ ...base, "wiki/pages/Mara.md": page("Mara", body + sheetBlock(yaml)) });
+const first = () => [...world.actors][0];
+
+describe("0.3.0: what is new and what changed", () => {
+  it("leaves pages that only list people out of the actors, but keeps them as journals", async () => {
+    const files = { ...base,
+      "wiki/pages/Staff.md": page("Staff", "List").replace("tags: []", "tags: [roster]"),
+      "wiki/pages/Crew.md": page("Crew", "Two people"), "wiki/pages/Boss.md": page("Boss", "One person" + sheetBlock("skills: { Admin: 1 }")),
+      "wiki/pages/A.md": page("A", "x", { extra: "parent: Crew\n" }), "wiki/pages/B.md": page("B", "x", { extra: "parent: Crew\n" }),
+      "wiki/pages/C.md": page("C", "x", { extra: "parent: Boss\n" }), "wiki/pages/D.md": page("D", "x", { extra: "parent: Boss\n" })
+    };
+    const catalog = await catalogOf(files), names = catalog.actors.map((a) => a.name);
+    expect(names).not.toContain("Staff");
+    expect(names).not.toContain("Crew");
+    expect(names).toEqual(expect.arrayContaining(["A", "B", "C", "D", "Boss"]));
+    expect(catalog.journals.map((j) => j.name)).toEqual(expect.arrayContaining(["Staff", "Crew"]));
+  });
+
+  it("marks pages and maps by when they were added", async () => {
+    const catalog = await catalogOf(base, { added: new Map([["wiki/pages/Mara.md", "today"], ["wiki/maps/Port.json", "week"]]) });
+    expect(rowOf(catalog, "actors", "Mara").entry.added).toBe("today");
+    expect(rowOf(catalog, "actors", "Draft").entry.added).toBeNull();
+    expect(rowOf(catalog, "scenes", "Port").entry.added).toBe("week");
+  });
+
+  it("works out what was added from two moments in GitHub's history, once an hour", async () => {
+    const calls = [], now = Date.parse("2026-01-20T12:00:00Z");
+    const trees = { t0: ["wiki/pages/Old.md"], t1: ["wiki/pages/Old.md", "wiki/pages/Mid.md"], t2: ["wiki/pages/Old.md", "wiki/pages/Mid.md", "wiki/pages/New.md"] };
+    const fetcher = async (url, options) => {
+      calls.push(url);
+      expect(options.cache).toBe("no-store");
+      const tree = /git\/trees\/(\w+)/.exec(url)?.[1], until = /until=([^&]+)/.exec(url)?.[1];
+      const body = tree ? { tree: trees[tree].map((p) => ({ path: p, type: "blob", sha: p })) } : until ? [{ commit: { tree: { sha: until < "2026-01-15" ? "t0" : "t1" } } }] : { sha: "head", commit: { tree: { sha: "t2" } } };
+      return { ok: true, json: async () => body };
+    };
+    const snapshot = await RepoSnapshot.open({ repo: "gm/history", branch: "", token: "", fetcher });
+    expect([...await snapshot.recentlyAdded(now)]).toEqual([["wiki/pages/Mid.md", "week"], ["wiki/pages/New.md", "today"]]);
+    const before = calls.length;
+    await snapshot.recentlyAdded(now + 60000);
+    expect(calls.length).toBe(before);
+  });
+
+  it("says what changed", async () => {
+    const start = mara("skills: { Medic: 1 }");
+    await importRows(start, await catalogOf(start), "actors", ["Mara"]);
+    const changesFor = async (files, kind = "actors") => rowOf(await catalogOf(files), kind, "Mara").changes;
+    expect(await changesFor(mara("skills: { Medic: 2 }"))).toEqual(["stats changed"]);
+    expect(await changesFor(mara("skills: { Medic: 1 }", "![x](/wiki/media/Port.png)"))).toEqual(["new picture"]);
+    expect(await changesFor(mara("skills: { Medic: 1 }", "Reworded."), "journals")).toEqual(["text changed"]);
+    expect(await changesFor(mara("skills: { Medic: 2 }"), "journals")).toEqual(["GM notes changed"]);
+    // Notes and portraits inside the sheet are not stats.
+    expect(rowOf(await catalogOf(mara("skills: { Medic: 1 }\nnotes: hello")), "actors", "Mara").status).toBe("current");
+  });
+});
+
+describe("0.3.0: replacing stats and tokens", () => {
+  it("keeps an actor's stats when the wiki's change, says so once, and replaces them only when asked", async () => {
+    const one = mara("characteristics: { STR: 5 }\nskills: { Medic: 1 }\nweapons: { Knife: \"1D, Melee\" }"), two = mara("characteristics: { STR: 9 }\nskills: { Admin: 2 }\nweapons: { Pistol: \"3D, 10\" }");
+    await importRows(one, await catalogOf(one), "actors", ["Mara"]);
+    await first().createEmbeddedDocuments("Item", [{ name: "Lucky Coin", type: "item", system: {} }]);
+    first().system.skills.profession.specialities.butcher = { value: 3, trained: true };
+    const catalog = await catalogOf(two);
+    expect(rowOf(catalog, "actors", "Mara").status).toBe("update");
+    const kept = await importRows(two, catalog, "actors", ["Mara"]);
+    expect(first().system.characteristics.STR.value).toBe(5);
+    expect(kept.notes.join()).toContain("newer stats for Mara");
+    expect(rowOf(catalog, "actors", "Mara").status).toBe("current");
+
+    const report = await importRows(two, catalog, "actors", ["Mara"], { replaceStats: true });
+    expect(report.notes.join()).toContain("1 had its stats replaced");
+    expect(first().system.characteristics.STR.value).toBe(9);
+    expect(first().system.skills.medic.trained).toBe(false);
+    expect(first().system.skills.admin.value).toBe(2);
+    expect(first().system.skills.profession.specialities.butcher.trained).toBe(false);
+    expect(first().items.map((item) => item.name).sort()).toEqual(["Lucky Coin", "Pistol"]);
+  });
+
+  it("never replaces the stats of an actor you made yourself", async () => {
+    const files = mara("characteristics: { STR: 5 }"), Actor = foundry.documents.Actor.implementation;
+    await Actor.create({ name: "Mara", type: "npc", system: { characteristics: { STR: { value: 12 } } } });
+    const catalog = await catalogOf(files);
+    await importRows(files, catalog, "actors", ["Mara"], { replaceStats: true, sceneTokens: true });
+    expect(first().system.characteristics.STR.value).toBe(12);
+  });
+
+  it("updates tokens on scenes only when asked, and never a hand-picked one", async () => {
+    const plainFiles = { ...base, "wiki/pages/Mara.md": page("Mara", "No picture") };
+    await importRows(plainFiles, await catalogOf(plainFiles), "actors", ["Mara"]);
+    const token = (n, src, actorId = first().id) => ({ _id: `token0000000000${n}`, actorId, texture: { src } });
+    const scene = await foundry.documents.Scene.implementation.create({ name: "Dock", tokens: [token(1, "icons/svg/mystery-man.svg"), token(2, "worlds/x/mine.webp"), token(3, "icons/svg/mystery-man.svg", "somebodyelse0000"), token(4, "campaignrepo/gm-test-campaign/old.png")] });
+    const images = () => [...scene.tokens].map((t) => t.texture.src), before = images();
+    const catalog = await catalogOf(base);
+    await importRows(base, catalog, "actors", ["Mara"]);
+    expect(images()).toEqual(before);
+    expect(staleSceneTokens(world.scenes, first(), "gm/test-campaign")[0].tokens).toHaveLength(2);
+    const report = await importRows(base, catalog, "actors", ["Mara"], { sceneTokens: true });
+    expect(images()).toEqual([first().img, before[1], before[2], first().img]);
+    expect(report.notes.join()).toContain("2 tokens on scenes");
+    expect(staleSceneTokens(world.scenes, first(), "gm/test-campaign")).toEqual([]);
+  });
+});
+
+const shipYaml = `name: The Lark\nclass: A2S\ntl: 12\ntons: 200\nconfiguration: streamlined\noptions: improved stealth\nhull: 80\narmour: 4\nthrust: 3\njump: 2\npower: 150\npowerUsed: 145\nfuel: 42\ncargo: 61\ncomputer: Computer/15fib\ncost: 100.085
+systems:\n  - { name: M-Drive, kind: m-drive, rating: 3, tons: 6, power: 60, cost: 12, tl: 10 }\n  - { name: Computer/15fib, kind: computer, rating: 15, cost: 3, tl: 11 }\n  - { name: Low Berth, kind: stateroom, quantity: 8, rating: 1, tons: 0.5, cost: 0.05, tl: 12 }
+software:\n  - { name: Evade/2, bandwidth: 15, tl: 11, cost: 2000000 }`;
+const larkFiles = () => ({ ...base, "wiki/pages/Lark.md": page("The Lark", `A ship.\n\n\`\`\`traveller-ship\n${shipYaml}\n\`\`\``, { type: "vehicle" }) });
+
+describe("0.3.0: ships", () => {
+  it("builds a spacecraft from the wiki, and reads the same figures back out", async () => {
+    const files = larkFiles(), catalog = await catalogOf(files);
+    await importRows(files, catalog, "actors", ["The Lark"]);
+    const { type, system, items } = first();
+    expect(type).toBe("spacecraft");
+    expect(system.hits).toEqual({ value: 80, max: 80, damage: 0 });
+    expect(system.spacecraft).toMatchObject({ dtons: 200, type: "A2S", configuration: "streamlined", hullOptions: "improvedStealth", mdrive: 3, jdrive: 2, cargo: 61, power: { max: 150, used: 145 }, computer: { processing: 15, fib: true } });
+    expect(items.map((item) => item.type)).toEqual(["hardware", "hardware", "hardware", "software"]);
+    const { crew, ...back } = ship.shipFromActor(first(), {});
+    expect(crew).toEqual([]);
+    expect(back).toEqual(wiki.yaml.parse(shipYaml));
+    expect(ship.shipDifferences(wiki.yaml.parse(shipYaml), ship.shipFromActor(first(), {}))).toEqual([]);
+  });
+
+  it("shows the ship sheet on the wiki without trusting its text", () => {
+    const html = wiki.renderMarkdown(`\`\`\`traveller-ship\n${shipYaml}\nnotes: "<img src=x onerror=alert(1)>"\n\`\`\``, "player");
+    for (const text of ["The Lark", "Low Berth x8", "145 used", "MCr100.085", "Bandwidth 15"]) expect(html).toContain(text);
+    expect(html).not.toMatch(/<img|```/);
+  });
+});
+
+describe("0.3.0: sending stats to the wiki", () => {
+  const sendAll = async (files, names) => {
+    const catalog = await catalogOf(files), rows = send.sendRows(world.actors, catalog).filter((row) => names.includes(row.name));
+    await send.sendToWiki(rows, { snapshot: memoryRepo(files), wiki });
+    const after = await catalogOf(files);
+    await send.markSent(rows, catalog, after);
+    return after;
+  };
+
+  it("finds nothing to send straight after an import, whatever style the sheet is in", async () => {
+    const files = { ...mara("characteristics: { STR: 5, DEX: 6, END: 7, INT: 8, EDU: 9, SOC: 3 }\nskills: { Electronics: 0, Electronics (Computers): 2, Heavy Weapons (Man Portable): 1, Language (Anglic): 1, Riding: 2 }\nweapons: { Pistol: \"3D-3, 10, TL6\", Baton: \"1D, Melee\" }\narmour: { Cloth: \"8, TL10\" }\ngear: { Medkit: \"2, dented\", Rope: \"\" }"), ...larkFiles(), };
+    files["wiki/pages/Mara.md"] = mara("characteristics: { STR: 5, DEX: 6, END: 7, INT: 8, EDU: 9, SOC: 3 }\nskills: { Electronics: 0, Electronics (Computers): 2, Heavy Weapons (Man Portable): 1, Language (Anglic): 1, Riding: 2 }\nweapons: { Pistol: \"3D-3, 10, TL6\", Baton: \"1D, Melee\" }\narmour: { Cloth: \"8, TL10\" }\ngear: { Medkit: \"2, dented\", Rope: \"\" }")["wiki/pages/Mara.md"];
+    const catalog = await catalogOf(files);
+    await importRows(files, catalog, "actors", ["Mara", "The Lark"]);
+    expect(send.sendRows(world.actors, catalog).map((row) => [row.name, row.changes])).toEqual([["Mara", []], ["The Lark", []]]);
+  });
+
+  it("changes only the stat block, keeps it hidden, and leaves nothing to import afterwards", async () => {
+    const files = mara("characteristics: { STR: 5, DEX: 7, END: 7, INT: 7, EDU: 7, SOC: 7 }\nskills: { Medic: 1 }\nnotes: Keep me"), original = files["wiki/pages/Mara.md"];
+    await importRows(files, await catalogOf(files), "actors", ["Mara"]);
+    first().system.characteristics.STR.value = 6;
+    Object.assign(first().system.skills.medic, { value: 2 });
+    Object.assign(first().system.skills.guncombat, { trained: true });
+    first().system.skills.guncombat.specialities.slug.value = 1;
+    first().items = [{ id: "i1", name: "Odd ::: name ``` here", type: "weapon", system: { tl: 6, weapon: { damage: "3D6", range: 10 } } }];
+    const rows = send.sendRows(world.actors, await catalogOf(files));
+    expect(rows[0].changes).toEqual(["STR 5 to 6", "Medic 1 to 2", "Gun Combat (Slug) 1", "Odd name here"]);
+    expect(rows[0]).toMatchObject({ open: false, publicPage: false });
+    const after = await sendAll(files, ["Mara"]), sent = files["wiki/pages/Mara.md"];
+    expect(sent.split("```")[0]).toBe(original.split("```")[0]);
+    expect(sent.split("```").at(-1)).toBe(original.split("```").at(-1));
+    expect(wiki.stripGmBlocks(sent)).not.toMatch(/Medic|Odd/);
+    expect(after.actors.find((a) => a.name === "Mara").sheet).toMatchObject({ notes: "Keep me", skills: { Medic: 2, "Gun Combat (Slug)": 1 }, weapons: { "Odd name here": "3D, 10, TL6" } });
+    expect(rowOf(after, "actors", "Mara").status).toBe("current");
+    expect(send.sendRows(world.actors, after)[0].changes).toEqual([]);
+  });
+
+  it("adds a sheet in the open for a character and hidden for an NPC, and only for connected actors", async () => {
+    const files = { ...base, "wiki/pages/Hero.md": page("Hero (Bo)", "Text", { type: "character" }).replace(/\n/g, "\r\n") }, Actor = foundry.documents.Actor.implementation;
+    const system = () => ({ characteristics: { STR: { value: 8 } }, skills: { medic: { trained: true, value: 1 } }, sophont: { species: "Vilani", age: 18 } });
+    for (const [name, type] of [["Hero", "traveller"], ["Draft", "npc"], ["Stranger", "npc"]]) await Actor.create({ name, type, system: system() });
+    const catalog = await catalogOf(files);
+    await importRows(files, catalog, "actors", ["Hero (Bo)", "Draft"]);
+    expect(send.sendRows(world.actors, catalog).map((row) => [row.name, row.open, row.publicPage])).toEqual([["Draft", false, false], ["Hero", true, true]]);
+    const after = await sendAll(files, ["Hero", "Draft"]);
+    expect(wiki.stripGmBlocks(files["wiki/pages/Hero.md"])).toContain("Medic: 1");
+    expect(files["wiki/pages/Hero.md"]).not.toMatch(/[^\r]\n|Vilani/);
+    expect(wiki.stripGmBlocks(files["wiki/pages/Draft.md"])).not.toContain("Medic");
+    expect(after.actors.find((a) => a.name === "Draft").sheet.skills).toEqual({ Medic: 1 });
+  });
+
+  it("will not overwrite a stat block it cannot read", async () => {
+    const files = { ...base, "wiki/pages/Draft.md": page("Draft", "```traveller-sheet\nskills: [ {\n```") };
+    await foundry.documents.Actor.implementation.create({ name: "Draft", type: "npc", system: { skills: {} } });
+    await importRows(files, await catalogOf(files), "actors", ["Draft"]);
+    await expect(sendAll(files, ["Draft"])).rejects.toThrow("could not be read");
+  });
+
+  it("saves one commit to the right branch, and refuses if the page moved on", async () => {
+    const calls = [];
+    let blob = "b1", refuse = false;
+    const fetcher = async (url, options = {}) => {
+      const call = `${options.method ?? "GET"} ${url.replace("https://api.github.com/repos/gm/x", "")}`;
+      calls.push([call, options.body && JSON.parse(options.body)]);
+      if (refuse && options.method) return { ok: false, status: refuse };
+      const body = /\/commits\/HEAD/.test(call) ? { sha: "h0", commit: { tree: { sha: "t0" } } } : /ref\/heads/.test(call) ? { object: { sha: "h1" } } : /git\/commits\/h1/.test(call) ? { tree: { sha: "t1" } }
+        : /git\/trees\/t/.test(call) ? { tree: [{ path: "wiki/pages/A.md", type: "blob", sha: blob }] } : /POST/.test(call) ? { sha: /trees/.test(call) ? "t2" : "c2" } : { default_branch: "main" };
+      return { ok: true, json: async () => body };
+    };
+    const snapshot = await RepoSnapshot.open({ repo: "gm/x", branch: "", token: "secret", fetcher }), changes = new Map([["wiki/pages/A.md", "new"]]);
+    calls.length = 0;
+    expect(await snapshot.commitFiles(changes, "msg", "")).toBe("c2");
+    expect(calls.filter(([, body]) => body)).toEqual([
+      ["POST /git/trees", { base_tree: "t1", tree: [{ path: "wiki/pages/A.md", mode: "100644", type: "blob", content: "new" }] }],
+      ["POST /git/commits", { message: "msg", tree: "t2", parents: ["h1"] }],
+      ["PATCH /git/refs/heads/main", { sha: "c2", force: false }]
+    ]);
+    refuse = 403;
+    await expect(snapshot.commitFiles(changes, "msg", "main")).rejects.toThrow("read and write access");
+    refuse = 422;
+    await expect(snapshot.commitFiles(changes, "msg", "main")).rejects.toThrow("Nothing was sent");
+    refuse = false; blob = "someone-else"; calls.length = 0;
+    await expect(snapshot.commitFiles(changes, "msg", "main")).rejects.toThrow("A.md");
+    expect(calls.some(([, body]) => body)).toBe(false);
   });
 });
 

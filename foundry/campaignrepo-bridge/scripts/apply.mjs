@@ -1,7 +1,8 @@
 import { MODULE_ID, stableId } from "./ids.mjs";
 import { mediaTarget, repoFolder } from "./catalog.mjs";
-import { fingerprint, isStockPicture, tokenPicture } from "./compare.mjs";
+import { fingerprint, isStockPicture, staleSceneTokens, tokenPicture } from "./compare.mjs";
 import { pooled } from "./github.mjs";
+import { shipActor } from "./ship.mjs";
 import { isBlank, travellerActor } from "./traveller.mjs";
 
 const flagged = (data) => ({ [MODULE_ID]: data });
@@ -25,7 +26,7 @@ const TYPE_CHOICES = {
 };
 
 export function pickType(entry, available) {
-  let key = entry.type;
+  let key = entry.ship ? "spacecraft" : entry.type;
   if (key === "vehicle") {
     const text = [entry.name, entry.summary, ...entry.tags].join(" ").toLowerCase();
     if (/\b(ship|starship|spaceship|spacecraft|trader|freighter|jump)\b/.test(text) && !/\b(undersea|submarine|submersible|minisub|ocean)\b/.test(text)) key = "spacecraft";
@@ -44,12 +45,17 @@ export class Importer {
   constructor(catalog, snapshot, { onProgress = () => {} } = {}) {
     Object.assign(this, { catalog, snapshot, onProgress });
     this.repo = catalog.repo;
-    this.report = { created: 0, updated: 0, linked: 0, journals: 0, filled: 0, problems: [], notes: [], noStats: [] };
+    this.report = { created: 0, updated: 0, linked: 0, journals: 0, filled: 0, replaced: 0, tokens: 0, newerStats: [], problems: [], notes: [], noStats: [] };
     this.fallbackMedia = new Map();
   }
 
-  /** Bring in the chosen rows. `withJournals` also adds the wiki pages they point to. */
-  async run(rows, { withJournals = true, journalRows = [] } = {}) {
+  /**
+   * Bring in the chosen rows. `withJournals` also adds the wiki pages they point
+   * to, `replaceStats` overwrites the stats of actors this module made, and
+   * `sceneTokens` gives their tokens on scenes the current picture.
+   */
+  async run(rows, { withJournals = true, journalRows = [], replaceStats = false, sceneTokens = false } = {}) {
+    Object.assign(this, { replaceStats, sceneTokens });
     const bySlug = new Map(journalRows.map((row) => [row.entry.slug, row]));
     const kind = rows[0]?.kind;
     let journals = kind === "journals" ? rows : [];
@@ -71,7 +77,10 @@ export class Importer {
       this.onProgress(`${index + 1} of ${main.length}: ${row.name}`);
       await this.#attempt(row, () => write.call(this, row));
     }
-    const { noStats, notes, filled } = this.report;
+    const { noStats, notes, filled, replaced, tokens, newerStats } = this.report;
+    if (replaced) notes.push(`${replaced} had ${replaced === 1 ? "its" : "their"} stats replaced with the wiki's.`);
+    if (tokens) notes.push(`${tokens} token${tokens === 1 ? "" : "s"} on scenes got the new picture.`);
+    if (newerStats.length) notes.push(`The wiki has newer stats for ${newerStats.join(", ")}. Yours were kept. To use the wiki's, tick "Replace their stats with the wiki's" and import again.`);
     if (filled) notes.push(`${filled} that still had blank stats ${filled === 1 ? "was" : "were"} filled in from the wiki.`);
     if (noStats.length) notes.push(`${noStats.length} came in with the game system's default stats, because their wiki pages have no stat block this module can read: ${noStats.join(", ")}.`);
     return this.report;
@@ -157,7 +166,7 @@ export class Importer {
     const text = (html) => ({ format: CONST.JOURNAL_ENTRY_PAGE_FORMATS.HTML, content: this.#html(html) });
     const main = { _id: entry.pageId, name: entry.name, type: "text", sort: 0, text: text(entry.playerHtml) };
     const gm = entry.gmHtml && { _id: entry.gmPageId, name: "GM Notes", type: "text", sort: 100000, text: text(entry.gmHtml), ownership: { default: NONE } };
-    const flags = { repo: this.repo, slug: entry.slug, hash: entry.hash, access };
+    const flags = { repo: this.repo, slug: entry.slug, hash: entry.hash, parts: entry.parts, access };
     let doc = row.docs[0];
     if (!doc) {
       doc = await Journal.create({
@@ -192,10 +201,26 @@ export class Importer {
   /** Traveller stats for a page, or null when it has none or this is another game system. */
   #stats(entry, type) {
     const base = CONFIG.MGT2;
+    const mark = (built) => ({ ...built, items: built.items.map((item) => ({ ...item, flags: flagged({ stats: true }) })) });
+    if (game.system.id === "mgt2e" && type === "spacecraft" && entry.ship) return mark(shipActor(entry.ship));
     if (game.system.id !== "mgt2e" || !["traveller", "npc"].includes(type) || !entry.sheet || !base?.getDefaultSkills) return null;
     const built = travellerActor(entry.sheet, type, { characteristics: base.CHARACTERISTICS, skills: base.getDefaultSkills() });
     if (built.unknown.length) this.report.notes.push(`${entry.name}: these skills are not in the Traveller system and were left out: ${built.unknown.join(", ")}.`);
-    return built;
+    return mark(built);
+  }
+
+  /** Overwrite an actor's stats and the items that came with them. Anything else it carries stays. */
+  async #replaceStats(doc, built) {
+    const incoming = new Set(built.items.map((item) => `${item.type}|${item.name}`));
+    const old = [...(doc.items ?? [])].filter((item) => item.flags?.[MODULE_ID]?.stats || incoming.has(`${item.type}|${item.name}`)).map((item) => item.id);
+    // A speciality that only the actor has would otherwise survive with its old level.
+    for (const [id, skill] of Object.entries(doc.system?.skills ?? {})) {
+      const next = built.system.skills?.[id];
+      for (const spec of Object.keys(skill?.specialities ?? {})) if (next && !next.specialities?.[spec]) (next.specialities ??= {})[spec] = { value: 0, trained: false };
+    }
+    if (old.length) await doc.deleteEmbeddedDocuments("Item", old);
+    await doc.update({ system: built.system });
+    if (built.items.length) await doc.createEmbeddedDocuments("Item", built.items);
   }
 
   async #actorOrItem(row) {
@@ -208,12 +233,12 @@ export class Importer {
     }
     const path = DESCRIPTION_PATHS[game.system.id]?.[documentName] ?? null;
     const img = entry.img ? this.#src(entry.img) : null, description = this.#description(entry);
-    const flags = { repo: this.repo, slug: entry.slug, page: entry.slug, entryId: entry.entryId, hash: entry.hash, name: entry.name, img, description };
+    const flags = { repo: this.repo, slug: entry.slug, page: entry.slug, entryId: entry.entryId, hash: entry.hash, parts: entry.parts, name: entry.name, img, description };
 
     const doc = row.status === "unclear" ? null : row.docs[0];
     if (doc) {
       // Change a field only while it still holds what the last import put there.
-      const last = doc.flags[MODULE_ID], change = { [`flags.${MODULE_ID}`]: flags };
+      const last = doc.flags[MODULE_ID], hadStats = last.parts?.stats, change = { [`flags.${MODULE_ID}`]: flags };
       if (doc.name === last.name) change.name = entry.name;
       if (img && (last.img ? doc.img === last.img : isStockPicture(doc.img))) change.img = img;
       if (isActor && img && (change.img || doc.img === img)) {
@@ -228,11 +253,21 @@ export class Importer {
       await doc.update(change);
       if (path && change[path] !== undefined) await doc.update({ [`flags.${MODULE_ID}.stored`]: getPath(doc, path) ?? "" });
       // An actor that came in before its page had stats, and was never touched, gets them now.
-      const built = isActor && isBlank(doc, CONFIG.MGT2?.CHARACTERISTICS ?? {}) ? this.#stats(entry, doc.type) : null;
-      if (built) {
+      const blank = isActor && isBlank(doc, CONFIG.MGT2?.CHARACTERISTICS ?? {});
+      const built = blank || (isActor && this.replaceStats) ? this.#stats(entry, doc.type) : null;
+      if (built && !blank) {
+        await this.#replaceStats(doc, built);
+        this.report.replaced++;
+      } else if (built) {
         await doc.update({ system: built.system });
         if (built.items.length) await doc.createEmbeddedDocuments("Item", built.items);
         this.report.filled++;
+      } else if (isActor && hadStats && entry.parts.stats && hadStats !== entry.parts.stats) this.report.newerStats.push(doc.name);
+      if (isActor && this.sceneTokens) {
+        for (const { scene, tokens } of staleSceneTokens(game.scenes, doc, this.repo)) {
+          await scene.updateEmbeddedDocuments("Token", tokens.map((token) => ({ _id: token.id, "texture.src": img })));
+          this.report.tokens += tokens.length;
+        }
       }
       this.#count(row);
       return;
@@ -271,7 +306,7 @@ export class Importer {
       texture: { src: "icons/svg/book.svg" }, iconSize: size, fontSize: Math.min(128, Math.max(16, Math.round(size * 0.6))),
       flags: flagged({ pin: true, at: [Math.round(pin.x * width), Math.round(pin.y * height)] })
     });
-    const flags = { repo: this.repo, slug: entry.slug, hash: entry.hash, name: entry.name, img: src };
+    const flags = { repo: this.repo, slug: entry.slug, hash: entry.hash, parts: entry.parts, name: entry.name, img: src };
 
     if (doc) {
       const last = doc.flags[MODULE_ID], change = { [`flags.${MODULE_ID}`]: flags };

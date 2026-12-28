@@ -19,7 +19,7 @@ class Collection extends Map {
   [Symbol.iterator]() { return this.values(); }
 }
 
-const EMBEDDED = { JournalEntryPage: "pages", Note: "notes", TableResult: "results", Level: "levels" };
+const EMBEDDED = { JournalEntryPage: "pages", Note: "notes", TableResult: "results", Level: "levels", Token: "tokens" };
 let counter = 0;
 const newId = () => `auto${String(++counter).padStart(12, "0")}`;
 
@@ -49,6 +49,7 @@ export function installFakeFoundry({ systemId = "mgt2e", actorTypes, itemTypes, 
           if (!data[key] && !["pages", "notes", "results"].includes(key)) continue;
           doc[key] = new Collection((data[key] ?? []).map((d) => embed({ _id: newId(), ...d })).map((d) => [d.id, d]));
         }
+        if (data.items) doc.items = data.items.map((item) => ({ id: newId(), ...clone(item) }));
         world[collection].set(id, doc);
         writes.push(["create", type, data.name]);
         return doc;
@@ -57,8 +58,8 @@ export function installFakeFoundry({ systemId = "mgt2e", actorTypes, itemTypes, 
       async updateEmbeddedDocuments(kind, list) {
         for (const change of list) { const { _id, ...rest } = change, doc = this[EMBEDDED[kind]].get(_id); if (!doc) throw new Error("Missing embedded"); assign(doc, rest); if (doc.text?.content) Object.assign(doc, embed(doc)); }
       }
-      async createEmbeddedDocuments(kind, list) { if (kind === "Item") { this.items = [...(this.items ?? []), ...clone(list)]; return; } for (const d of list) { const doc = embed({ _id: newId(), ...d }); this[EMBEDDED[kind]].set(doc.id, doc); } }
-      async deleteEmbeddedDocuments(kind, ids) { for (const id of ids) this[EMBEDDED[kind]].delete(id); }
+      async createEmbeddedDocuments(kind, list) { if (kind === "Item") { this.items = [...(this.items ?? []), ...clone(list).map((item) => ({ id: newId(), ...item }))]; return; } for (const d of list) { const doc = embed({ _id: newId(), ...d }); this[EMBEDDED[kind]].set(doc.id, doc); } }
+      async deleteEmbeddedDocuments(kind, ids) { if (kind === "Item") { this.items = this.items.filter((item) => !ids.includes(item.id)); return; } for (const id of ids) this[EMBEDDED[kind]].delete(id); }
       async createThumbnail() { return { thumb: "data:image/webp;base64,AA" }; }
     };
   };
@@ -87,10 +88,12 @@ export function installFakeFoundry({ systemId = "mgt2e", actorTypes, itemTypes, 
 }
 
 /** A repository held in memory, shaped like RepoSnapshot. */
-export function memoryRepo(files, { repo = "gm/test-campaign", token = "" } = {}) {
+export function memoryRepo(files, { repo = "gm/test-campaign", token = "", added = new Map() } = {}) {
   const entries = new Map(Object.entries(files));
   return {
     repo, token, commit: "c0ffee", files: new Map([...entries].map(([p, v]) => [p, `sha-${String(v).length}-${String(v).slice(0, 24)}`])),
+    recentlyAdded: async () => added,
+    commitFiles: async (changes) => { for (const [path, text] of changes) files[path] = text; return "newcommit"; },
     rawUrl: (p) => `https://raw.example/${p}`, text: async (p) => String(entries.get(p)), blob: async (p) => new Blob([entries.get(p)]),
     list: (folder, ext) => [...entries.keys()].filter((p) => p.startsWith(`${folder}/`) && p.endsWith(ext) && !p.slice(folder.length + 1).includes("/"))
   };

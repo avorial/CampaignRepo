@@ -359,6 +359,48 @@ function renderTravellerSheetHtml(rawInput: string) {
 </section>`;
 }
 
+/** A Traveller ship's figures, in the same style as a character's sheet. */
+function renderTravellerShipHtml(rawInput: string) {
+  let raw: Record<string, unknown>;
+  try {
+    const parsed: unknown = yaml.parse(rawInput);
+    raw = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch (error) {
+    return `<section class="tsheet tsheet-error"><p>Ship data could not be parsed: ${escapeHtml(error instanceof Error ? error.message : "invalid YAML")}</p></section>`;
+  }
+  const text = (value: unknown) => value == null || typeof value === "object" ? "" : String(value);
+  const parts = (value: unknown) => (Array.isArray(value) ? value : [])
+    .map((item) => (item && typeof item === "object" ? item as Record<string, unknown> : { name: item })).filter((item) => text(item.name));
+  const box = (key: string, label: string, value: unknown, note = "") =>
+    `<div class="tsheet-char"><span class="tsheet-char-key">${key}</span><span class="tsheet-char-label">${label}</span><span class="tsheet-char-val">${escapeHtml(text(value) || "-")}</span><span class="tsheet-char-mod">${escapeHtml(note)}</span></div>`;
+  const fact = (label: string, value: string) => `<span><b>${label}</b>${escapeHtml(value || "-")}</span>`;
+  const list = (items: Array<Record<string, unknown>>, describe: (item: Record<string, unknown>) => string, empty: string) => items.length
+    ? `<ul class="tsheet-skills">${items.map((item) => `<li><span>${escapeHtml(text(item.name))}${Number(item.quantity) > 1 ? ` x${escapeHtml(text(item.quantity))}` : ""}</span><span>${escapeHtml(describe(item))}</span></li>`).join("")}</ul>`
+    : `<p class="tsheet-empty">${empty}</p>`;
+  const labelled = (item: Record<string, unknown>, key: string, label: string) => text(item[key]) ? `${label} ${text(item[key])}` : "";
+  const system = (item: Record<string, unknown>) => detail([labelled(item, "rating", "Rating"), text(item.tons) && `${text(item.tons)} tons`, labelled(item, "power", "Power"), text(item.advantages).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase()]);
+  const cost = text(raw.cost) ? `MCr${text(raw.cost)}` : "";
+  return `
+<section class="tsheet">
+  <div class="tsheet-identity">
+    <strong class="tsheet-name">${escapeHtml(text(raw.name) || "Unnamed ship")}</strong>
+    <div class="tsheet-facts">
+      ${fact("Class", detail([text(raw.class) && `Type ${text(raw.class)}`, text(raw.tl) && `TL${text(raw.tl)}`]))}
+      ${fact("Hull", detail([text(raw.tons) && `${text(raw.tons)} tons`, text(raw.configuration), text(raw.options)]))}
+      ${fact("Computer", text(raw.computer))}
+      ${fact("Cost", cost)}
+    </div>
+  </div>
+  <section class="tsheet-panel"><h4>Ship figures</h4><div class="tsheet-chars">
+    ${box("HULL", "Hull points", raw.hull)}${box("ARM", "Armour", raw.armour)}${box("THR", "Thrust", raw.thrust)}${box("JMP", "Jump", raw.jump)}${box("PWR", "Power", raw.power, text(raw.powerUsed) && `${text(raw.powerUsed)} used`)}${box("CARGO", "Tons", raw.cargo, text(raw.fuel) && `Fuel ${text(raw.fuel)} tons`)}
+  </div></section>
+  <section class="tsheet-panel"><div class="tsheet-cols">
+    <div><h4>Systems</h4>${list(parts(raw.systems), system, "No systems recorded.")}</div>
+    <div><h4>Software</h4>${list(parts(raw.software), (item) => labelled(item, "bandwidth", "Bandwidth"), "No software recorded.")}<h4>Crew positions</h4>${list(parts(raw.crew), () => "", "No crew positions recorded.")}</div>
+  </div>${text(raw.notes) ? `<p>${escapeHtml(text(raw.notes))}</p>` : ""}</section>
+</section>`;
+}
+
 /** Heading-anchor slug for in-page section links. */
 function anchorize(text: string) {
   return text.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -843,8 +885,9 @@ function compactSheetHtml(html: string) {
   return html.replace(/>\s+</g, "><").trim();
 }
 
-/** Expand fenced `traveller-sheet` YAML blocks into the designed sheet. */
+/** Expand fenced `traveller-sheet` and `traveller-ship` YAML blocks into the designed sheets. */
 function expandTravellerSheets(content: string) {
+  content = content.replace(/```traveller-ship\s*\n([\s\S]*?)```/g, (_match, inner) => `\n\n${compactSheetHtml(renderTravellerShipHtml(String(inner)))}\n\n`);
   return content.replace(/```traveller-sheet\s*\n([\s\S]*?)```/g, (_match, inner) => {
     return `\n\n${compactSheetHtml(renderTravellerSheetHtml(String(inner)))}\n\n`;
   });
