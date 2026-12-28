@@ -30,6 +30,11 @@ Effort key: **S** = days, **M** = about a week, **L** = multi-week.
 Backlog item C on the main roadmap covers module push/pull mechanics. These go
 further: making CampaignRepo and Foundry feel like one product.
 
+> **Started 2026-12-28:** the [CampaignRepo Bridge](foundry/campaignrepo-bridge/README.md)
+> module brings wiki pages into Foundry as journals (1.1) and maps in as scenes
+> with linked pins (1.4). It is one-way. Still open: the live search panel in
+> 1.1, and everything that sends changes back to the repo.
+
 ### 1.1 Wiki-in-Foundry Module - L
 
 A Foundry module that surfaces the campaign wiki *inside* the VTT: a sidebar

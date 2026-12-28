@@ -1,0 +1,52 @@
+/* The import window. Colours follow avorial.com. */
+.campaignrepo-bridge .window-content { padding: 0; background: #100a1c; color: #f3ecdc; overflow: hidden; }
+.campaignrepo-bridge .crb-body { display: flex; flex-direction: column; gap: 14px; height: 100%; padding: 20px; overflow-y: auto; box-sizing: border-box; }
+.campaignrepo-bridge h2 { margin: 0; border: 0; font-size: 20px; color: #f3ecdc; }
+.campaignrepo-bridge small, .campaignrepo-bridge .crb-source { color: #b8a9cf; font-size: 13px; }
+.campaignrepo-bridge .crb-source { margin: 0; }
+.campaignrepo-bridge button { width: auto; min-height: 34px; border: 1px solid rgba(180, 145, 240, .32); border-radius: 6px; background: #181028; color: #f3ecdc; }
+.campaignrepo-bridge button:hover:not(:disabled) { background: #1f1633; }
+.campaignrepo-bridge button:disabled { opacity: .5; }
+.campaignrepo-bridge :is(button, input, select, summary):focus-visible { outline: 2px solid #a075ff; outline-offset: 2px; }
+.campaignrepo-bridge .crb-primary { align-self: flex-start; padding: 0 18px; background: #6b2fcc; border-color: #a075ff; font-weight: 600; }
+.campaignrepo-bridge .crb-primary:hover:not(:disabled) { background: #7d3fe0; }
+.campaignrepo-bridge .crb-link { display: inline; min-height: 0; padding: 2px 6px; border: 0; background: none; color: #bfa3ff; text-decoration: underline; }
+.campaignrepo-bridge .crb-body > label { display: grid; gap: 4px; }
+.campaignrepo-bridge :is(input[type=text], input[type=password], input[type=search], select) { height: 34px; background: #0c0817; border: 1px solid rgba(180, 145, 240, .32); color: #f3ecdc; }
+.campaignrepo-bridge .crb-cards { display: grid; gap: 10px; }
+.campaignrepo-bridge .crb-card { display: grid; grid-template-columns: 32px 1fr auto; align-items: center; gap: 12px; height: auto; padding: 14px; text-align: left; white-space: normal; line-height: 1.35; }
+.campaignrepo-bridge .crb-card i { font-size: 20px; color: #d4a957; text-align: center; }
+.campaignrepo-bridge .crb-card strong, .campaignrepo-bridge .crb-card small { display: block; }
+.campaignrepo-bridge .crb-card strong { font-size: 16px; }
+.campaignrepo-bridge .crb-card em { font-style: normal; font-size: 13px; color: #f0c668; }
+.campaignrepo-bridge .crb-picker { overflow: hidden; }
+.campaignrepo-bridge .crb-picker header { display: flex; align-items: center; gap: 12px; }
+.campaignrepo-bridge .crb-tools { display: flex; gap: 8px; }
+.campaignrepo-bridge .crb-tools input { flex: 1; min-width: 100px; }
+.campaignrepo-bridge .crb-tools select { width: auto; max-width: 170px; }
+.campaignrepo-bridge .crb-list { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid rgba(155, 120, 220, .18); border-radius: 6px; }
+.campaignrepo-bridge .crb-row { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid rgba(155, 120, 220, .12); cursor: pointer; }
+.campaignrepo-bridge .crb-row[hidden] { display: none; }
+.campaignrepo-bridge .crb-row:hover { background: #181028; }
+.campaignrepo-bridge .crb-row strong, .campaignrepo-bridge .crb-row small { display: block; }
+.campaignrepo-bridge .crb-row em { font-style: normal; font-size: 12px; padding: 2px 8px; border: 1px solid currentColor; border-radius: 6px; color: #b8a9cf; white-space: nowrap; }
+.campaignrepo-bridge .crb-row em.crb-new { color: #8fd6a4; }
+.campaignrepo-bridge .crb-row em.crb-update { color: #f0c668; }
+.campaignrepo-bridge .crb-row em.crb-edited { color: #ff8a8a; }
+.campaignrepo-bridge .crb-empty { padding: 16px; color: #b8a9cf; }
+.campaignrepo-bridge footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.campaignrepo-bridge footer label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.campaignrepo-bridge .crb-error { color: #ff8a8a; }
+.campaignrepo-bridge .crb-notes ul { max-height: 240px; overflow-y: auto; }
+.campaignrepo-bridge .crb-center { display: grid; place-content: center; justify-items: center; height: 100%; gap: 12px; }
+.campaignrepo-bridge .crb-center i { font-size: 28px; color: #a075ff; }
+
+/* Buttons this module adds to Foundry's own screens. */
+.crb-open { width: 100%; margin-top: 4px; }
+
+/* Wiki pages inside a journal. */
+.campaignrepo-page { padding: 18px; border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); }
+.campaignrepo-page a.content-link { background: rgba(160, 117, 255, .14); border-color: rgba(180, 145, 240, .32); color: var(--text-primary); }
+.campaignrepo-page .wiki-link.missing { color: var(--text-secondary); border-bottom: 1px dotted currentColor; }
+.campaignrepo-page img { max-width: 100%; height: auto; }
+.campaignrepo-page .tsheet-upload { display: none; }

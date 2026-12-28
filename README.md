@@ -268,6 +268,8 @@ always-running queue worker or cross-process execution lease.
 
 The import/export hub supports character JSON, Foundry actors and journals, Obsidian, Notion, Google Docs exports, CSV, Roll20, LegendKeeper, World Anvil, and other supported world/journal exports. Imported character sources can be retained for comparison during later updates.
 
+To go the other way, the [CampaignRepo Bridge](foundry/campaignrepo-bridge/README.md) module for Foundry VTT lets you pick scenes, actors, items, journals and roll tables from a campaign and add or update them in your world.
+
 Export a campaign as ZIP or JSON to preserve its content and settings. Back up the application database separately: it contains accounts, access controls, App configuration, and other server state that is not part of a campaign repository.
 
 GitHub-backed campaigns offer repository commit history and page diff/restore workflows. A local-folder campaign does not require Git.
