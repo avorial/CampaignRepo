@@ -9,7 +9,8 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build:foundry": "node foundry/build.mjs"
+    "build:foundry": "node foundry/build.mjs",
+    "npc-stats": "node scripts/npc-stats.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.13.2",

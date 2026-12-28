@@ -1,3 +1,8 @@
+import { readFileSync } from "node:fs";
+
+// Every skill and speciality in the real mgt2e system.
+const systemSkills = JSON.parse(readFileSync(new URL("./mgt2e-skills.json", import.meta.url), "utf8"));
+
 // A small in-memory stand-in for the parts of Foundry's document API the module uses.
 const clone = (v) => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 
@@ -52,7 +57,7 @@ export function installFakeFoundry({ systemId = "mgt2e", actorTypes, itemTypes, 
       async updateEmbeddedDocuments(kind, list) {
         for (const change of list) { const { _id, ...rest } = change, doc = this[EMBEDDED[kind]].get(_id); if (!doc) throw new Error("Missing embedded"); assign(doc, rest); if (doc.text?.content) Object.assign(doc, embed(doc)); }
       }
-      async createEmbeddedDocuments(kind, list) { for (const d of list) { const doc = embed({ _id: newId(), ...d }); this[EMBEDDED[kind]].set(doc.id, doc); } }
+      async createEmbeddedDocuments(kind, list) { if (kind === "Item") { this.items = [...(this.items ?? []), ...clone(list)]; return; } for (const d of list) { const doc = embed({ _id: newId(), ...d }); this[EMBEDDED[kind]].set(doc.id, doc); } }
       async deleteEmbeddedDocuments(kind, ids) { for (const id of ids) this[EMBEDDED[kind]].delete(id); }
       async createThumbnail() { return { thumb: "data:image/webp;base64,AA" }; }
     };
@@ -73,13 +78,8 @@ export function installFakeFoundry({ systemId = "mgt2e", actorTypes, itemTypes, 
       settings: { get: (_m, key) => clone(settings[key]), set: async (_m, key, value) => { settings[key] = clone(value); } } },
     CONST: { DOCUMENT_OWNERSHIP_LEVELS: { INHERIT: -1, NONE: 0, LIMITED: 1, OBSERVER: 2, OWNER: 3 }, JOURNAL_ENTRY_PAGE_FORMATS: { HTML: 1 }, GRID_TYPES: { GRIDLESS: 0 } },
     CONFIG: { MGT2: {
-      CHARACTERISTICS: Object.fromEntries(["STR", "DEX", "END", "INT", "EDU", "SOC", "PSI"].map((k) => [k, { value: 7, current: 7, show: k !== "PSI", default: false }])),
-      getDefaultSkills: () => ({
-        admin: { default: "EDU" }, medic: { default: "EDU" }, jackofalltrades: { default: "INT" }, vaccsuit: { default: "DEX" }, recon: {}, persuade: {}, leadership: {}, mechanic: {}, astrogation: {}, deception: {}, stealth: {},
-        athletics: { specialities: { dexterity: {}, endurance: {}, strength: {} } }, electronics: { specialities: { comms: {}, computers: {}, remoteOps: {}, sensors: {} } },
-        guncombat: { specialities: { archaic: {}, energy: {}, slug: {} } }, heavyweapons: { specialities: { artillery: {}, portable: {}, vehicle: {} } }, gunner: { specialities: { turret: {}, capital: {} } },
-        science: { specialities: { history: {}, robotics: {} } }, tactics: { specialities: { military: {}, naval: {} } }, art: { specialities: {} }, drive: { specialities: {} }, melee: { specialities: {} }, pilot: { specialities: {} }
-      })
+      CHARACTERISTICS: Object.fromEntries(["STR", "DEX", "END", "INT", "EDU", "SOC", "PSI"].map((k) => [k, { value: k === "PSI" ? 0 : 7, current: k === "PSI" ? 0 : 7, show: k !== "PSI", default: false }])),
+      getDefaultSkills: () => Object.fromEntries(Object.entries(systemSkills).map(([id, specs]) => [id, { default: "INT", ...(specs.length ? { specialities: Object.fromEntries(specs.map((spec) => [spec, {}])) } : {}) }]))
     } },
     Image: class { naturalWidth = 1000; naturalHeight = 800; set src(_v) { queueMicrotask(() => this.onload()); } }
   });

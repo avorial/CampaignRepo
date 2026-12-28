@@ -190,6 +190,36 @@ describe("actors", () => {
     expect(actor.system.description).toBe("<p>Player's own words</p>");
   });
 
+  it("fills an actor from stats in a GM block without showing them to players", async () => {
+    const files = { ...base, "wiki/pages/Mara.md": base["wiki/pages/Mara.md"] + "\n:::gm\n```traveller-sheet\nportrait: Secret-Face.png\ncharacteristics: { STR: 11, PSI: 9 }\nskills: { Telepathy: 2 }\nweapons: { Stunner: \"2D, 5\", Baton: \"1D, Melee\" }\n```\n:::\n", "wiki/media/Secret-Face.png": "png" };
+    const catalog = await catalogOf(files);
+    expect(catalog.actors.find((a) => a.name === "Mara").portrait).toBe("wiki/media/Mara Face.png");
+    expect(catalog.journals.find((j) => j.name === "Mara").playerHtml).not.toMatch(/tsheet|Telepathy|Stunner/);
+    await importRows(files, catalog, "actors", ["Mara"]);
+    const actor = [...world.actors][0];
+    expect(actor.ownership.default).toBe(0);
+    expect(actor.system.characteristics).toMatchObject({ STR: { value: 11 }, PSI: { value: 9, show: true } });
+    expect(actor.items.map((item) => item.system.weapon.skill)).toEqual(["guncombat.energy", "melee.bludgeon"]);
+  });
+
+  it("fills a blank actor once its page gains stats, but never one that was changed", async () => {
+    await importRows(base, await catalogOf(base), "actors", ["Mara", "Draft"]);
+    const [mara, draft] = ["Mara", "Draft"].map((name) => [...world.actors].find((a) => a.name === name));
+    draft.system.characteristics = { STR: { value: 12 } };
+    const stats = "\n:::gm\n```traveller-sheet\ncharacteristics: { STR: 5 }\nskills: { Medic: 1 }\nweapons: { Knife: \"1D+2, Melee\" }\n```\n:::\n";
+    const files = { ...base, "wiki/pages/Mara.md": base["wiki/pages/Mara.md"] + stats, "wiki/pages/Draft.md": base["wiki/pages/Draft.md"] + stats };
+    const catalog = await catalogOf(files);
+    expect(rowOf(catalog, "actors", "Mara").status).toBe("update");
+    const report = await importRows(files, catalog, "actors", ["Mara", "Draft"]);
+    expect(mara.system.characteristics.STR.value).toBe(5);
+    expect(mara.items).toHaveLength(1);
+    expect(mara.system.description).toContain("About Mara");
+    expect(draft.system.characteristics.STR.value).toBe(12);
+    expect(draft.items ?? []).toHaveLength(0);
+    expect(report.notes.join()).toContain("1 that still had blank stats was filled in");
+    expect(rowOf(catalog, "actors", "Mara").status).toBe("current");
+  });
+
   it("refreshes a description nobody has edited", async () => {
     await importRows(base, await catalogOf(base), "actors", ["Mara"]);
     const files = { ...base, "wiki/pages/Mara.md": base["wiki/pages/Mara.md"].replace("About Mara", "Rewritten") };

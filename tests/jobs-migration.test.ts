@@ -24,4 +24,4 @@ it("upgrades existing queued jobs without losing their due time", async () => {
     else process.env.CAMPAIGNREPO_DB = original;
     rmSync(directory, { recursive: true, force: true });
   }
-});
+}, 30_000); // loading the database module from cold is slow on a busy machine

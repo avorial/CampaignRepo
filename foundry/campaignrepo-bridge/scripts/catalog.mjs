@@ -102,7 +102,9 @@ export async function buildCatalog(snapshot, wiki, readAll) {
     // Foundry prints the page title itself, so drop a matching first heading.
     const body = page.content.replace(/^\s*#\s+(.+?)\s*(?:\r?\n|$)/, (line, title) => title.trim() === fm.name.trim() ? "" : line);
     const visibleBody = wiki.stripGmBlocks(body);
-    const sheet = readTravellerSheet(visibleBody, wiki, slug, warnings);
+    const openSheet = readTravellerSheet(visibleBody, wiki, slug, warnings);
+    // Stats kept in a GM block still fill the actor, which only the GM can open.
+    const sheet = openSheet ?? readTravellerSheet(body, wiki, slug, warnings);
     const cover = fm.cover && !/^https?:/i.test(fm.cover) ? mediaPath(fm.cover) : null;
     let playerHtml = render(body, slug, media);
     if (cover && !visibleBody.includes(cover.slice("wiki/media/".length))) {
@@ -114,7 +116,7 @@ export async function buildCatalog(snapshot, wiki, readAll) {
       return `${label ? `<h3>${escapeHtml(label)}</h3>` : ""}${render(note.markdown, slug, media)}`;
     }).join("<hr>");
     const bodyImage = /!\[[^\]]*\]\((\/?wiki\/media\/[^)\s]+\.(?:png|jpe?g|webp|gif|svg))\)/i.exec(visibleBody)?.[1];
-    const portrait = cover ?? [sheet?.portrait, bodyImage].filter(Boolean).map(mediaPath).find(Boolean) ?? null;
+    const portrait = cover ?? [openSheet?.portrait, bodyImage].filter(Boolean).map(mediaPath).find(Boolean) ?? null;
     return {
       slug, name: fm.name, type: fm.category, tags: fm.tags ?? [], aliases: fm.aliases ?? [], summary: fm.summary ?? "",
       visible: isPublic(page), approved: fm.approvalStatus === "approved",
@@ -130,7 +132,8 @@ export async function buildCatalog(snapshot, wiki, readAll) {
     ...page, id: stableId(repo, kind, page.slug),
     img: page.portrait && mediaTarget(repo, page.portrait.slice("wiki/media/".length)),
     media: page.portrait ? [page.portrait] : [],
-    hash: hash([page.name, page.summary, page.portrait && files.get(page.portrait)])
+    // "stats" marks a page that has gained a stat block, so blank actors are offered it.
+    hash: hash([page.name, page.summary, page.portrait && files.get(page.portrait), ...(kind === "actor" && page.sheet ? ["stats"] : [])])
   });
 
   const tables = pages.flatMap((page) => findRollTables(page, page.body.replace(/:::(?:gm|secret[^\n]*)?/g, ""),

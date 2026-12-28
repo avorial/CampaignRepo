@@ -232,6 +232,30 @@ public content does not grant permission to edit lore, NPCs, or campaign setting
 The shared Refresh repo button reloads player content without attempting the
 GM-only index writer; only owners/GMs can request that rebuild.
 
+### Stats for Traveller NPCs
+
+`npm run npc-stats` gives every NPC in a Traveller campaign a stat block. Run it against a local copy of the campaign repository:
+
+```bash
+npm run npc-stats -- ../my-campaign           # preview, writes nothing
+npm run npc-stats -- ../my-campaign --write   # save into the pages
+```
+
+Say who people are in the campaign's `wiki/npc-stats.yaml`, one line each. Anyone left out gets a guess from their tags and title, and the output lists the guesses.
+
+```yaml
+npcs:
+  Mara-Vane: customs-officer veteran senior
+  Dr-Oyelaran: { is: scientist elite, field: Science (Xenology), weapons: [stunner] }
+skip:
+  Harbor-Staff: a list of people, not a person
+```
+
+- Stats are written in a `:::gm` block, so players do not see them.
+- Ages, skills and characteristics already stated on a page are used as they are.
+- Results are repeatable. `--redo` refreshes generated blocks, but never one you have edited.
+- The [Foundry module](foundry/campaignrepo-bridge/README.md) fills in actors from these blocks.
+
 ### Visibility and Reviews
 
 A page must be both `visibility: players` and `approvalStatus: approved` to appear in player views. GM-only blocks, protected summary text, source-import metadata, and hidden relationships are stripped from player reads. Keep private motives and scene instructions inside `:::gm` blocks; Health flags explicitly labeled private sections left outside those blocks.

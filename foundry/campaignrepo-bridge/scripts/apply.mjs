@@ -2,7 +2,7 @@ import { MODULE_ID, stableId } from "./ids.mjs";
 import { mediaTarget, repoFolder } from "./catalog.mjs";
 import { fingerprint } from "./compare.mjs";
 import { pooled } from "./github.mjs";
-import { travellerActor } from "./traveller.mjs";
+import { isBlank, travellerActor } from "./traveller.mjs";
 
 const flagged = (data) => ({ [MODULE_ID]: data });
 const escapeHtml = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -44,7 +44,7 @@ export class Importer {
   constructor(catalog, snapshot, { onProgress = () => {} } = {}) {
     Object.assign(this, { catalog, snapshot, onProgress });
     this.repo = catalog.repo;
-    this.report = { created: 0, updated: 0, linked: 0, journals: 0, problems: [], notes: [], noStats: [] };
+    this.report = { created: 0, updated: 0, linked: 0, journals: 0, filled: 0, problems: [], notes: [], noStats: [] };
     this.fallbackMedia = new Map();
   }
 
@@ -71,7 +71,8 @@ export class Importer {
       this.onProgress(`${index + 1} of ${main.length}: ${row.name}`);
       await this.#attempt(row, () => write.call(this, row));
     }
-    const { noStats, notes } = this.report;
+    const { noStats, notes, filled } = this.report;
+    if (filled) notes.push(`${filled} that still had blank stats ${filled === 1 ? "was" : "were"} filled in from the wiki.`);
     if (noStats.length) notes.push(`${noStats.length} came in with the game system's default stats, because their wiki pages have no stat block this module can read: ${noStats.join(", ")}.`);
     return this.report;
   }
@@ -188,6 +189,15 @@ export class Importer {
     return [entry.summary && `<p>${escapeHtml(entry.summary)}</p>`, journal && `<p>@UUID[${journal.uuid}]{Open the wiki page}</p>`].filter(Boolean).join("");
   }
 
+  /** Traveller stats for a page, or null when it has none or this is another game system. */
+  #stats(entry, type) {
+    const base = CONFIG.MGT2;
+    if (game.system.id !== "mgt2e" || !["traveller", "npc"].includes(type) || !entry.sheet || !base?.getDefaultSkills) return null;
+    const built = travellerActor(entry.sheet, type, { characteristics: base.CHARACTERISTICS, skills: base.getDefaultSkills() });
+    if (built.unknown.length) this.report.notes.push(`${entry.name}: these skills are not in the Traveller system and were left out: ${built.unknown.join(", ")}.`);
+    return built;
+  }
+
   async #actorOrItem(row) {
     const { entry, kind } = row, isActor = kind === "actors", documentName = isActor ? "Actor" : "Item";
     const Doc = foundry.documents[documentName].implementation;
@@ -209,6 +219,13 @@ export class Importer {
       if (path && (getPath(doc, path) ?? "") === (last.stored ?? last.description)) change[path] = description;
       await doc.update(change);
       if (path && change[path] !== undefined) await doc.update({ [`flags.${MODULE_ID}.stored`]: getPath(doc, path) ?? "" });
+      // An actor that came in before its page had stats, and was never touched, gets them now.
+      const built = isActor && isBlank(doc, CONFIG.MGT2?.CHARACTERISTICS ?? {}) ? this.#stats(entry, doc.type) : null;
+      if (built) {
+        await doc.update({ system: built.system });
+        if (built.items.length) await doc.createEmbeddedDocuments("Item", built.items);
+        this.report.filled++;
+      }
       this.#count(row);
       return;
     }
@@ -218,12 +235,9 @@ export class Importer {
     if (img) data.img = img;
     if (isActor) {
       data.prototypeToken = { name: entry.name, actorLink: entry.type === "character", ...(img ? { texture: { src: img } } : {}) };
-      const base = CONFIG.MGT2;
-      if (game.system.id === "mgt2e" && ["traveller", "npc"].includes(type) && entry.sheet && base?.getDefaultSkills) {
-        const built = travellerActor(entry.sheet, type, { characteristics: base.CHARACTERISTICS, skills: base.getDefaultSkills() });
-        Object.assign(data, { system: built.system, items: built.items });
-        if (built.unknown.length) this.report.notes.push(`${entry.name}: these skills are not in the Traveller system and were left out: ${built.unknown.join(", ")}.`);
-      } else if (["character", "npc"].includes(entry.type)) {
+      const built = this.#stats(entry, type);
+      if (built) Object.assign(data, { system: built.system, items: built.items });
+      else if (["character", "npc"].includes(entry.type)) {
         this.report.noStats.push(entry.name);
       }
     }

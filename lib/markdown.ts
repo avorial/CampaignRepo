@@ -261,7 +261,8 @@ function normalizeTravellerSheet(input: unknown): TravellerSheet & { name?: stri
       END: asOptionalNumber(characteristics.END),
       INT: asOptionalNumber(characteristics.INT),
       EDU: asOptionalNumber(characteristics.EDU),
-      SOC: asOptionalNumber(characteristics.SOC)
+      SOC: asOptionalNumber(characteristics.SOC),
+      PSI: asOptionalNumber(characteristics.PSI)
     },
     skills: mergeTravellerSkills(skills),
     age: raw.age == null || raw.age === "" ? undefined : asNumber(raw.age),
@@ -308,6 +309,8 @@ function renderTravellerSheetHtml(rawInput: string) {
   }
   const sheet = normalizeTravellerSheet(parsed);
   const chars: Array<[keyof TravellerSheet["characteristics"], string]> = [["STR", "Strength"], ["DEX", "Dexterity"], ["END", "Endurance"], ["INT", "Intellect"], ["EDU", "Education"], ["SOC", "Social Standing"]];
+  // Most people have no psionic strength, so the box appears only for those who do.
+  if (sheet.characteristics.PSI != null) chars.push(["PSI", "Psionic Strength"]);
   const skills = [...sheet.skills].sort((a, b) => a.name.localeCompare(b.name) || (a.speciality || "").localeCompare(b.speciality || ""));
   const columns = splitColumns(skills, 3);
   const dossier = sheet.dossier || detail([sheet.career, sheet.rank]) || "-";

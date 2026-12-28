@@ -98,7 +98,7 @@ function buildItems(sheet) {
     const range = Number.parseInt(parts[1], 10) || 0;
     items.push({ name, type: "weapon", system: {
       notes: parts.slice(1).join(", "), quantity: 1,
-      weapon: { scale: "traveller", damage, range, characteristic: "DEX", skill: range ? "guncombat.slug" : "melee.blade" }
+      weapon: { scale: "traveller", damage, range, characteristic: "DEX", skill: weaponSkill(name, range) }
     } });
   }
   for (const { name, parts } of entries(sheet.armour)) {
@@ -112,6 +112,24 @@ function buildItems(sheet) {
     items.push({ name, type: "item", system: { notes: parts.join(", "), quantity: count > 0 ? count : 1 } });
   }
   return items;
+}
+
+/**
+ * True while an actor still has nothing but the system's defaults: no items, no
+ * trained skills, and every characteristic at its starting value.
+ */
+export function isBlank(actor, baseCharacteristics) {
+  if ([...(actor.items ?? [])].length) return false;
+  if (Object.values(actor.system?.skills ?? {}).some((skill) => skill?.trained || skill?.value > 0)) return false;
+  return ["STR", "DEX", "END", "INT", "EDU", "SOC"].every((key) => {
+    const value = actor.system?.characteristics?.[key]?.value;
+    return value === undefined || value === baseCharacteristics[key]?.value;
+  });
+}
+
+function weaponSkill(name, range) {
+  if (!range) return /baton|club|cudgel|mace|staff/i.test(name) ? "melee.bludgeon" : "melee.blade";
+  return /laser|stun|plasma|fusion/i.test(name) ? "guncombat.energy" : "guncombat.slug";
 }
 
 /** Actor `system` data and items for a sheet. `type` is an mgt2e actor type. */
