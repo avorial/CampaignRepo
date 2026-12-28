@@ -2,6 +2,7 @@ import { MODULE_ID, stableId } from "./ids.mjs";
 import { mediaTarget, repoFolder } from "./catalog.mjs";
 import { fingerprint, isStockPicture, staleSceneTokens, tokenPicture } from "./compare.mjs";
 import { pooled } from "./github.mjs";
+import { applyPlan, ownPlans } from "./own.mjs";
 import { shipActor } from "./ship.mjs";
 import { isBlank, travellerActor } from "./traveller.mjs";
 
@@ -51,11 +52,12 @@ export class Importer {
 
   /**
    * Bring in the chosen rows. `withJournals` also adds the wiki pages they point
-   * to, `replaceStats` overwrites the stats of actors this module made, and
-   * `sceneTokens` gives their tokens on scenes the current picture.
+   * to, `replaceStats` overwrites the stats of actors this module made,
+   * `replaceOwn` brings actors made by hand in line with the wiki, and
+   * `sceneTokens` gives tokens on scenes the current picture.
    */
-  async run(rows, { withJournals = true, journalRows = [], replaceStats = false, sceneTokens = false } = {}) {
-    Object.assign(this, { replaceStats, sceneTokens });
+  async run(rows, { withJournals = true, journalRows = [], replaceStats = false, replaceOwn = false, sceneTokens = false } = {}) {
+    Object.assign(this, { replaceStats, replaceOwn, sceneTokens });
     const bySlug = new Map(journalRows.map((row) => [row.entry.slug, row]));
     const kind = rows[0]?.kind;
     let journals = kind === "journals" ? rows : [];
@@ -65,7 +67,7 @@ export class Importer {
       journals = [...wanted].map((slug) => bySlug.get(slug)).filter((row) => row && ["new", "update"].includes(row.status));
     }
     const main = kind === "journals" ? [] : rows;
-    const media = new Set([...journals.flatMap((row) => row.entry.media), ...main.filter((row) => row.status !== "link").flatMap((row) => row.entry.media ?? [])]);
+    const media = new Set([...journals.flatMap((row) => row.entry.media), ...main.filter((row) => row.status !== "link" && !this.#byHand(row)).flatMap((row) => row.entry.media ?? [])]);
     if (kind === "tables") media.clear();
     await this.#uploadMedia([...media]);
     for (const [index, row] of journals.entries()) {
@@ -223,12 +225,25 @@ export class Importer {
     if (built.items.length) await doc.createEmbeddedDocuments("Item", built.items);
   }
 
+  /** True for an actor or item someone made in Foundry and later connected to the wiki. */
+  #byHand(row) { return row.status === "current" && row.docs.length > 0 && !row.docs[0].flags?.[MODULE_ID]?.slug; }
+
   async #actorOrItem(row) {
     const { entry, kind } = row, isActor = kind === "actors", documentName = isActor ? "Actor" : "Item";
     const Doc = foundry.documents[documentName].implementation;
-    if (row.status === "link") {
-      for (const doc of row.docs) await doc.update({ [`flags.${MODULE_ID}`]: { repo: this.repo, linked: row.id, page: entry.slug, entryId: entry.entryId } });
-      this.report.linked += row.docs.length;
+    if (row.status === "link" || this.#byHand(row)) {
+      const plans = isActor && this.replaceOwn ? ownPlans(row) : [];
+      if (row.status === "link") {
+        for (const doc of row.docs) await doc.update({ [`flags.${MODULE_ID}`]: { repo: this.repo, linked: row.id, page: entry.slug, entryId: entry.entryId } });
+        this.report.linked += row.docs.length - plans.length;
+      }
+      for (const { doc, plan } of plans) {
+        await applyPlan(doc, plan);
+        this.report.updated++;
+        this.report.replaced++;
+        this.report.notes.push(`${doc.name}: ${plan.changes.join("; ")}.`);
+        if (plan.unknown.length) this.report.notes.push(`${doc.name}: these skills are not in the Traveller system and were left out: ${plan.unknown.join(", ")}.`);
+      }
       return;
     }
     const path = DESCRIPTION_PATHS[game.system.id]?.[documentName] ?? null;

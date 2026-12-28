@@ -25,9 +25,14 @@ Each world remembers one campaign repository.
 
 The list can be sorted by what needs doing, newest in the wiki, name or type, and filtered to only new, only changed, or added to the wiki this week. Each entry says what changed since you imported it.
 
-Two options in the Actors list are off until you tick them:
+Three options in the Actors list are off until you tick them:
 
 - **Replace their stats with the wiki's.** For actors this module made. It asks first, and items you added yourself stay.
+- **Replace stats on actors I made myself.** For actors you built in Foundry that match a wiki page. Each one shows what would change, and you are asked before anything is written.
+  - Only what the page states is changed. Items are edited in place, so crew roles, assignments, pictures and descriptions stay.
+  - Items the wiki does not list stay, unless this option added them earlier.
+  - A ship's hull damage is cleared. Damage on people stays.
+  - There is no undo. To keep a copy first, right-click the actor and choose **Export Data**.
 - **Also update their tokens on scenes.** Changes tokens showing an old wiki picture or none. Images you picked yourself stay.
 
 ## Send stats to the wiki
@@ -53,7 +58,7 @@ Pictures are copied into the `campaignrepo` folder of Foundry's user data.
 ## What an import will not change
 
 - **Actors you already have.** One with the same name is connected to its wiki page and gets a **Wiki** button on its sheet. Nothing else about it changes.
-- **Stats.** They are filled in once: when the module creates an actor, or later if the actor it created is still completely blank. After that they change only if you tick the option above. Other updates only refresh the name, picture and description, and only where you have not changed them.
+- **Stats.** They are filled in once: when the module creates an actor, or later if the actor it created is still completely blank. After that they change only if you tick one of the options above. Other updates only refresh the name, picture and description, and only where you have not changed them.
 - **Journals and roll tables edited in Foundry.** They are marked "Edited here" and replaced only if you tick them and confirm.
 - **Pictures.** An update changes an actor's picture and its token image only where you have not chosen your own. Tokens already placed on a scene keep the image they have unless you tick the option above.
 - **Your scenes.** Tokens, walls, lights, your own notes and any pin you dragged stay as they are.

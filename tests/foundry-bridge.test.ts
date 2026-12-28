@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import { installFakeFoundry, memoryRepo } from "./helpers/fake-foundry.mjs";
 
 const moduleDir = path.resolve(__dirname, "../foundry/campaignrepo-bridge");
-let send, ship, staleSceneTokens, wiki, buildCatalog, compare, Importer, parseRepo, RepoSnapshot, matchByName, buildSkills, travellerActor, world;
+let ownPlans, send, ship, staleSceneTokens, wiki, buildCatalog, compare, Importer, parseRepo, RepoSnapshot, matchByName, buildSkills, travellerActor, world;
 
 beforeAll(async () => {
   // The shipped browser bundle looks for a window when it loads.
@@ -17,6 +17,7 @@ beforeAll(async () => {
   ({ buildCatalog } = await import("../foundry/campaignrepo-bridge/scripts/catalog.mjs"));
   ({ compare, staleSceneTokens } = await import("../foundry/campaignrepo-bridge/scripts/compare.mjs"));
   send = await import("../foundry/campaignrepo-bridge/scripts/send.mjs");
+  ({ ownPlans } = await import("../foundry/campaignrepo-bridge/scripts/own.mjs"));
   ship = await import("../foundry/campaignrepo-bridge/scripts/ship.mjs");
   ({ Importer } = await import("../foundry/campaignrepo-bridge/scripts/apply.mjs"));
   ({ parseRepo, RepoSnapshot } = await import("../foundry/campaignrepo-bridge/scripts/github.mjs"));
@@ -414,6 +415,107 @@ describe("0.3.0: ships", () => {
     const html = wiki.renderMarkdown(`\`\`\`traveller-ship\n${shipYaml}\nnotes: "<img src=x onerror=alert(1)>"\n\`\`\``, "player");
     for (const text of ["The Lark", "Low Berth x8", "145 used", "MCr100.085", "Bandwidth 15"]) expect(html).toContain(text);
     expect(html).not.toMatch(/<img|```/);
+  });
+});
+
+describe("0.4.0: replacing stats on actors made by hand", () => {
+  const own = { replaceOwn: true };
+  const makeShip = () => foundry.documents.Actor.implementation.create({ name: "The Lark", type: "spacecraft", img: "worlds/x/mine.webp",
+    system: { crewed: { crew: { captain: { role1: { assigned: true } } } }, description: "Mine", hits: { value: 80, max: "80", damage: 20, criticals: {} },
+      spacecraft: { ...ship.shipActor(wiki.yaml.parse(shipYaml)).system.spacecraft, dtons: "200", power: { value: 150, max: 150, used: 130 }, fuel: { value: 12, max: 42 } } },
+    items: [
+      { name: "Pilot", type: "role", system: { role: {} } },
+      { name: "M-Drive", type: "hardware", img: "mine.png", system: { quantity: 1, tl: "10", cost: 12, status: "INACTIVE", hardware: { system: "m-drive", rating: 3, tons: 6, power: 45, advantages: "", tonnage: { percent: 3, tonCalc: "pcByHull" } } } },
+      { name: "Computer/15fib", type: "hardware", system: { quantity: 1, tl: 11, cost: 3, hardware: { system: "computer", rating: 15, tons: 0, power: 0 } } },
+      { name: "Secret Hold", type: "hardware", system: { quantity: 1, hardware: { system: "general", tons: 1 } } },
+      { name: "Evade/2", type: "software", system: { tl: 11, cost: 2000000, status: "RUNNING", software: { bandwidth: 15 } } }
+    ] });
+
+  it("changes only what differs on a ship, and keeps crew, pictures and your own items", async () => {
+    await makeShip();
+    const files = larkFiles(), catalog = await catalogOf(files), ids = first().items.map((item) => item.id), row = rowOf(catalog, "actors", "The Lark");
+    const [{ plan }] = ownPlans(row);
+    expect(plan.changes).toEqual(["Power used 130 to 145", "clears 20 damage", "M-Drive: power 45 to 60", "adds Low Berth"]);
+    expect(plan.kept).toEqual(["Secret Hold"]);
+    const report = await importRows(files, catalog, "actors", ["The Lark"], own);
+    expect(report.problems).toEqual([]);
+    expect(report.notes.join()).toContain("M-Drive: power 45 to 60");
+    const { system, items, img } = first(), named = (name) => items.find((item) => item.name === name);
+    expect(world.actors.size).toBe(1);
+    expect(img).toBe("worlds/x/mine.webp");
+    expect(system).toMatchObject({ description: "Mine", crewed: { crew: { captain: { role1: { assigned: true } } } }, hits: { value: 80, max: 80, damage: 0, criticals: {} } });
+    expect(system.spacecraft).toMatchObject({ dtons: "200", power: { used: 145 }, fuel: { value: 12, max: 42 } });
+    expect(items.slice(0, 5).map((item) => item.id)).toEqual(ids);
+    // Its own way of working out tonnage stays, because only the power differed.
+    expect(named("M-Drive")).toMatchObject({ img: "mine.png", system: { status: "INACTIVE", hardware: { power: 60, tons: 6, tonnage: { percent: 3, tonCalc: "pcByHull", powerCalc: "fixedPower" } } } });
+    expect(named("Evade/2").system.status).toBe("RUNNING");
+    expect(named("Low Berth").system.quantity).toBe(8);
+    expect(ownPlans(rowOf(catalog, "actors", "The Lark"))).toEqual([]);
+  });
+
+  it("later removes only what it added itself", async () => {
+    await makeShip();
+    const files = larkFiles();
+    await importRows(files, await catalogOf(files), "actors", ["The Lark"], own);
+    const less = { ...files, "wiki/pages/Lark.md": files["wiki/pages/Lark.md"].replace(/  - \{ name: (Low Berth|M-Drive).*\n/g, "") }, catalog = await catalogOf(less);
+    expect(ownPlans(rowOf(catalog, "actors", "The Lark"))[0].plan.changes).toEqual(["removes Low Berth"]);
+    await importRows(less, catalog, "actors", ["The Lark"], own);
+    expect(first().items.map((item) => item.name)).toEqual(["Pilot", "M-Drive", "Computer/15fib", "Secret Hold", "Evade/2"]);
+  });
+
+  it("leaves everything alone unless asked, and never uses a merely similar name", async () => {
+    await makeShip();
+    const files = larkFiles(), catalog = await catalogOf(files), before = JSON.stringify([first().system, first().items]);
+    await importRows(files, catalog, "actors", ["The Lark"]);
+    await importRows(files, catalog, "actors", ["The Lark"], { replaceStats: true });
+    expect(JSON.stringify([first().system, first().items])).toBe(before);
+    expect(ownPlans({ ...rowOf(catalog, "actors", "The Lark"), status: "unclear" })).toEqual([]);
+  });
+
+  it("changes a person's stated stats only, and keeps their gear, damage and everything the page leaves out", async () => {
+    const files = mara("age: 34\ncharacteristics: { STR: 9 }\nskills: { Medic: 2, Basket Weaving: 1 }\nweapons: { Knife: \"1D, Melee\", Pistol: \"3D, 10\" }\narmour: { Cloth: 8 }");
+    const base = CONFIG.MGT2, skills = base.getDefaultSkills();
+    Object.assign(skills.medic, { value: 1, trained: true, notes: "mine" });
+    Object.assign(skills.admin, { value: 1, trained: true });
+    await foundry.documents.Actor.implementation.create({ name: "Mara", type: "traveller", system: {
+      characteristics: { ...structuredClone(base.CHARACTERISTICS), DEX: { value: 11, current: 11 } }, skills, hits: { value: 20, max: 25, damage: 5 }, damage: { END: { value: 5 } },
+      sophont: { age: 18, species: "Vargr", homeworld: "Lair" }, finance: { cash: 900 } },
+      items: [{ name: "Pistol", type: "weapon", system: { weapon: { damage: "2D6", range: 10, ammo: 4 } } }, { name: "Cloth", type: "armour", system: { armour: { protection: 5 } } }, { name: "Lucky Coin", type: "item", system: {} }, { name: "Navy", type: "term", system: {} }] });
+    const catalog = await catalogOf(files), [{ plan }] = ownPlans(rowOf(catalog, "actors", "Mara"));
+    expect(plan.changes).toEqual(["STR 7 to 9", "Medic 1 to 2", "removes Admin", "age 18 to 34", "Pistol: damage 2D6 to 3D6", "Cloth: protection 5 to 8", "adds Knife"].sort((a, b) => plan.changes.indexOf(a) - plan.changes.indexOf(b)));
+    expect(plan.kept).toEqual(["Lucky Coin"]);
+    const report = await importRows(files, catalog, "actors", ["Mara"], own), { system, items } = first();
+    expect(report.notes.join()).toContain("Basket Weaving");
+    expect(system.characteristics).toMatchObject({ STR: { value: 9 }, DEX: { value: 11 } });
+    expect(system).toMatchObject({ hits: { value: 22, max: 27, damage: 5 }, damage: { END: { value: 5 } }, sophont: { age: 34, species: "Vargr", homeworld: "Lair" }, finance: { cash: 900 } });
+    expect(system.skills.medic).toMatchObject({ value: 2, trained: true, notes: "mine" });
+    expect(system.skills.admin.trained).toBe(false);
+    expect(items.map((item) => item.name)).toEqual(["Pistol", "Cloth", "Lucky Coin", "Navy", "Knife"]);
+    expect(items[0].system.weapon).toMatchObject({ damage: "3D6", ammo: 4 });
+    expect(ownPlans(rowOf(catalog, "actors", "Mara"))).toEqual([]);
+  });
+
+  it("keeps skills when the page lists none, and has nothing to do right after sending", async () => {
+    const files = mara("characteristics: { STR: 9 }"), skills = CONFIG.MGT2.getDefaultSkills();
+    Object.assign(skills.admin, { value: 1, trained: true });
+    await foundry.documents.Actor.implementation.create({ name: "Mara", type: "npc", system: { characteristics: structuredClone(CONFIG.MGT2.CHARACTERISTICS), skills } });
+    await importRows(files, await catalogOf(files), "actors", ["Mara"], own);
+    expect(first().system.skills.admin).toMatchObject({ value: 1, trained: true });
+    const catalog = await catalogOf(files), rows = send.sendRows(world.actors, catalog);
+    await send.sendToWiki(rows, { snapshot: memoryRepo(files), wiki });
+    expect(ownPlans(rowOf(await catalogOf(files), "actors", "Mara"))).toEqual([]);
+  });
+
+  it("gives new systems figures that survive opening their form in Foundry", () => {
+    const { items } = ship.shipActor({ tons: 200, systems: [{ name: "Life Support", power: 10 }, { name: "Plant", kind: "power", rating: 150, tons: 10, cost: 10 }, { name: "Plate", kind: "armour", rating: 4, tons: 10, cost: 2 }] });
+    const [life, plant, plate] = items.map((item) => item.system.hardware);
+    expect(life).toMatchObject({ power: 10, powerPerTon: 10, tonnage: { powerCalc: "fixedPower" } });
+    expect([plant.rating / plant.powerPerTon, plant.tonnage.cost * plant.tons]).toEqual([10, 10]);
+    expect([plate.rating * 200 * plate.tonnage.percent / 100, plate.tonnage.cost * plate.tons]).toEqual([10, 2]);
+    // Small and oddly shaped hulls need more armour, which the system adds itself.
+    CONFIG.MGT2.SHIP_CONFIGURATION = { streamlined: { armour: 1.25 } };
+    const [boat] = ship.shipActor({ tons: 20, configuration: "Streamlined", systems: [{ name: "Plate", kind: "armour", rating: 4, tons: 3 }] }).items;
+    expect(4 * 20 * boat.system.hardware.tonnage.percent * 1.25 * 3 / 100).toBeCloseTo(3);
   });
 });
 

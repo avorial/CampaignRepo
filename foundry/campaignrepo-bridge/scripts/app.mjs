@@ -3,6 +3,7 @@ import { RepoSnapshot, parseRepo, pooled } from "./github.mjs";
 import { buildCatalog } from "./catalog.mjs";
 import { KINDS, compare, staleSceneTokens } from "./compare.mjs";
 import { Importer } from "./apply.mjs";
+import { ownPlans } from "./own.mjs";
 import { markSent, sendRows, sendToWiki } from "./send.mjs";
 import { isBlank } from "./traveller.mjs";
 
@@ -52,6 +53,7 @@ export class BridgeApp extends foundry.applications.api.ApplicationV2 {
   #picked = new Set();
   #withJournals = true;
   #replaceStats = false;
+  #replaceOwn = false;
   #sceneTokens = false;
   #sort = "status";
   #filter = "changes";
@@ -133,7 +135,7 @@ export class BridgeApp extends foundry.applications.api.ApplicationV2 {
     this.#picked.clear();
     // Overwriting is chosen each time, never left on from last time.
     Object.assign(this, { rowsToSend: null });
-    this.#replaceStats = this.#sceneTokens = false;
+    this.#replaceStats = this.#replaceOwn = this.#sceneTokens = false;
     this.#filter = "changes";
     this.#search = "";
     return this.#show("list");
@@ -157,12 +159,15 @@ export class BridgeApp extends foundry.applications.api.ApplicationV2 {
     return this.#kindKey === "actors" && Boolean(row.docs[0]?.flags?.[MODULE_ID]?.slug) && Boolean(row.entry.sheet || row.entry.ship) && row.status !== "unclear";
   }
 
+  /** Actors made by hand that would change, with what would happen to each. */
+  #own(row) { return this.#replaceOwn && this.#kindKey === "actors" ? ownPlans(row) : []; }
+
   #canRetoken(row) {
     return this.#kindKey === "actors" && row.docs.length === 1 && staleSceneTokens(game.scenes, row.docs[0], this.catalog.repo).length > 0;
   }
 
   #selectable(row) {
-    return row.status !== "current" || (this.#replaceStats && this.#canReplace(row)) || (this.#sceneTokens && this.#canRetoken(row));
+    return row.status !== "current" || (this.#replaceStats && this.#canReplace(row)) || this.#own(row).length > 0 || (this.#sceneTokens && this.#canRetoken(row));
   }
 
   static async #run() {
@@ -176,6 +181,15 @@ export class BridgeApp extends foundry.applications.api.ApplicationV2 {
       });
       if (!sure) return;
     }
+    const own = rows.flatMap((row) => this.#own(row));
+    if (own.length) {
+      const line = ({ doc, plan }) => `<li><strong>${esc(doc.name)}</strong>: ${esc(plan.changes.join("; "))}${plan.kept.length ? `<br><small>Not on the wiki, so kept: ${esc(plan.kept.join(", "))}</small>` : ""}</li>`;
+      const sure = await foundry.applications.api.DialogV2.confirm({
+        window: { title: "Change actors you made?" }, rejectClose: false,
+        content: `<p>You made these in Foundry. They will be changed to match the wiki, and this cannot be undone from here. Crew roles, assignments and pictures stay.</p><ul>${own.map(line).join("")}</ul>`
+      });
+      if (!sure) return;
+    }
     const edited = rows.filter((row) => row.status === "edited");
     if (edited.length) {
       const sure = await foundry.applications.api.DialogV2.confirm({
@@ -186,7 +200,7 @@ export class BridgeApp extends foundry.applications.api.ApplicationV2 {
     }
     await this.#show("loading", "Starting...");
     const importer = new Importer(this.catalog, this.snapshot, { onProgress: (text) => this.#progress(text) });
-    try { this.report = await importer.run(rows, { withJournals: this.#withJournals, journalRows: this.rows.journals, replaceStats: this.#replaceStats, sceneTokens: this.#sceneTokens }); }
+    try { this.report = await importer.run(rows, { withJournals: this.#withJournals, journalRows: this.rows.journals, replaceStats: this.#replaceStats, replaceOwn: this.#replaceOwn, sceneTokens: this.#sceneTokens }); }
     catch (error) {
       console.error(`${MODULE_ID} |`, error);
       this.report = importer.report;
@@ -257,13 +271,14 @@ export class BridgeApp extends foundry.applications.api.ApplicationV2 {
       narrow();
       content.querySelector(".crb-sort").addEventListener("change", ({ target }) => { this.#sort = target.value; void this.#show("list"); });
       content.querySelector("[name=journals]")?.addEventListener("change", ({ target }) => { this.#withJournals = target.checked; });
-      // Both options also apply to actors that are otherwise up to date, so show those too.
+      // These options also apply to actors that are otherwise up to date, so show those too.
       const option = (name, set) => content.querySelector(`[name=${name}]`)?.addEventListener("change", ({ target }) => {
         set(target.checked);
         if (target.checked && this.#filter === "changes") this.#filter = "";
         void this.#show("list");
       });
       option("replace", (on) => { this.#replaceStats = on; });
+      option("own", (on) => { this.#replaceOwn = on; });
       option("tokens", (on) => { this.#sceneTokens = on; });
       this.#loadThumbs(content);
     }
@@ -344,6 +359,7 @@ export class BridgeApp extends foundry.applications.api.ApplicationV2 {
       if (["link", "unclear"].includes(row.status)) bits.push(`matches ${row.docs.map((d) => d.name).join(", ")}`);
       return bits.filter(Boolean).join(" · ");
     };
+    const short = (changes) => changes.length > 4 ? `${changes.slice(0, 4).join("; ")} and ${changes.length - 4} more` : changes.join("; ");
     const options = (all, chosen) => all.map(([value, label]) => `<option value="${esc(value)}" ${value === chosen ? "selected" : ""}>${esc(label)}</option>`).join("");
     const filters = [...Object.entries(FILTERS).map(([key, [label]]) => [key, label]), ...(types.length > 1 ? types.map((t) => [`type:${t}`, `Only: ${t}`]) : [])];
     const sorts = Object.entries(SORTS).filter(([key]) => key !== "type" || types.length > 1).map(([key, [label]]) => [key, `Sort: ${label}`]);
@@ -356,14 +372,16 @@ export class BridgeApp extends foundry.applications.api.ApplicationV2 {
         <select class="crb-sort" aria-label="Sort">${options(sorts, this.#sort)}</select>
         <button type="button" data-action="all">Select all</button><button type="button" data-action="none">Clear</button></div>
       <div class="crb-list">${rows.map((row) => {
-        const [label, hint] = STATUS[row.status];
+        const own = this.#own(row).flatMap(({ plan }) => plan.changes);
+        const [label, hint] = own.length ? ["Stats differ", "Yours will be changed to match the wiki. You are shown every change first."] : STATUS[row.status];
         return `<label class="crb-row${pictures ? " crb-pictured" : ""}" data-id="${row.id}" data-search="${esc(`${row.name} ${(row.entry.aliases ?? []).join(" ")}`.toLowerCase())}">
           <input type="checkbox" value="${row.id}" data-status="${row.status}" ${this.#selectable(row) ? "" : "disabled"} ${this.#picked.has(row.id) ? "checked" : ""}>
           ${!pictures ? "" : row.entry.portrait ? `<img class="crb-thumb" alt="" data-path="${esc(row.entry.portrait)}">` : `<span class="crb-thumb"></span>`}
-          <span><strong>${esc(row.name)}</strong><small>${esc(detail(row))}</small></span><em class="crb-${row.status}" data-tooltip="${esc(hint)}">${label}</em></label>`;
+          <span><strong>${esc(row.name)}</strong><small>${esc(own.length ? `Would change: ${short(own)}` : detail(row))}</small></span><em class="crb-${own.length ? "update" : row.status}" data-tooltip="${esc(hint)}">${label}</em></label>`;
       }).join("")}<p class="crb-empty" hidden>Nothing to show here. Choose "Everything" to see items that are up to date.</p></div>
       <footer><div class="crb-options">${["scenes", "actors", "items"].includes(kind) ? check("journals", this.#withJournals, "Also bring in the wiki pages they link to, as journals") : ""}
         ${kind === "actors" && game.system.id === "mgt2e" ? check("replace", this.#replaceStats, "Replace their stats with the wiki's", "Only for actors this window made. You are asked before anything is replaced.") : ""}
+        ${kind === "actors" && game.system.id === "mgt2e" ? check("own", this.#replaceOwn, "Replace stats on actors I made myself", "Changes only what the wiki states. Crew roles, assignments and pictures stay. You are shown every change first.") : ""}
         ${kind === "actors" ? check("tokens", this.#sceneTokens, "Also update their tokens on scenes", "Changes tokens showing an old wiki picture or none. Images you picked yourself stay.") : ""}</div>
         <button type="button" class="crb-primary" data-action="run">Import selected</button></footer></div>`;
   }

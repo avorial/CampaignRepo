@@ -56,6 +56,7 @@ export function installFakeFoundry({ systemId = "mgt2e", actorTypes, itemTypes, 
       }
       async update(changes) { assign(this, changes); writes.push(["update", type, this.name, Object.keys(changes)]); return this; }
       async updateEmbeddedDocuments(kind, list) {
+        if (kind === "Item") { for (const { _id, ...rest } of list) { const item = this.items.find((i) => i.id === _id); if (!item) throw new Error("Missing item"); assign(item, rest); } return; }
         for (const change of list) { const { _id, ...rest } = change, doc = this[EMBEDDED[kind]].get(_id); if (!doc) throw new Error("Missing embedded"); assign(doc, rest); if (doc.text?.content) Object.assign(doc, embed(doc)); }
       }
       async createEmbeddedDocuments(kind, list) { if (kind === "Item") { this.items = [...(this.items ?? []), ...clone(list).map((item) => ({ id: newId(), ...item }))]; return; } for (const d of list) { const doc = embed({ _id: newId(), ...d }); this[EMBEDDED[kind]].set(doc.id, doc); } }
