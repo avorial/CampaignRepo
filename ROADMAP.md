@@ -594,6 +594,35 @@ production build passed, and desktop/mobile browser checks covered portraits,
 image zoom/focus, player privacy, portal loading, and maintenance controls.
 This was a targeted verification pass, not a full accessibility certification.
 
+### 43. Player character-sheet editing - implemented
+
+All campaign players can edit any approved, player-visible character sheet and
+its public notes without individual assignment or campaign-management privileges.
+The server preserves GM and
+named-secret blocks, permission metadata, and approval state, rejects stale
+saves and revoked access, and uses the durable sync path when Git fails.
+The shared editor handles YAML sheet blocks, legacy character Markdown, and
+frontmatter sheet/inventory/resource properties across campaign systems.
+Player portals link campaign members to the character sheet editor. Private and
+unapproved sheets, NPCs, lore, and campaign settings remain protected. Legacy
+`sheetEditors` metadata is preserved but does not restrict player editing.
+
+### 44. Regular-player reading and entry flow - implemented
+
+Regular players enter campaigns through the Player Portal, not a graph-only
+workspace. World graphs retain visibility metadata from lean index entries
+instead of re-parsing their empty raw-body fields as GM-only pages. Page-list
+refresh failures use the same player filtering as successful reads; failures
+are reported instead of being presented as an empty library. Player search
+filters private/unapproved rows before its limit, searches public columns, and
+does not return GM text or private link metadata. Unclassified family-tree
+exports remain GM-only. Existing campaign memberships and genuine GM roles are
+not changed automatically. This shared behavior applies to existing and new
+campaigns and works alongside player character-sheet editing.
+Player-triggered Refresh repo reloads source and views without calling the
+GM-only index writer. Local-folder reads use source-backed working-copy data
+so approval changes do not wait for a delayed portable-index rebuild.
+
 ## Deferred Feature Track: Per-Game Sheet & Template Pass - L
 
 This remains important, but it should resume after the reliability and sync

@@ -1,6 +1,7 @@
 "use client";
 
 import ArticleContent from "@/app/components/article-content";
+import CharacterSheetEditor from "@/app/components/character-sheet-editor";
 
 import { renderArticle } from "@/lib/article";
 
@@ -140,6 +141,8 @@ function blockLabel(block: string): string {
 export default function PageEditor({ campaign, slug, categories }: { campaign: Campaign; slug: string; categories: { id: string; label: string }[] }) {
   const router = useRouter();
   const [page, setPage] = useState<WikiPage | null>(null);
+  const [canEditSheet, setCanEditSheet] = useState(false);
+  const [showSheetEditor, setShowSheetEditor] = useState(false);
   const [content, setContent] = useState("");
   const [frontmatter, setFrontmatter] = useState<any>({});
   const [knownPages, setKnownPages] = useState<WikiPage[]>([]);
@@ -294,6 +297,7 @@ export default function PageEditor({ campaign, slug, categories }: { campaign: C
       .then((res) => res.json())
       .then((data) => {
         if (data.page) {
+          setCanEditSheet(data.canEditSheet === true);
           applyPage(data.page);
           setNotFound(false);
         } else {
@@ -1257,6 +1261,8 @@ notes: ""
     ? [...categories, { id: frontmatter.category, label: frontmatter.category }]
     : categories;
 
+  if (showSheetEditor && !canManage) return <div className="reader-shell"><CharacterSheetEditor campaignId={campaign.id} slug={slug} onClose={() => setShowSheetEditor(false)} onSaved={() => { void loadPage(); }} /></div>;
+
   if (!isEditing) {
     return (
       <section className="reader-shell">
@@ -1278,6 +1284,7 @@ notes: ""
             )}
             {hasYellowKingSheet && !showHistory && <button type="button" className="secondary" onClick={() => window.print()} title="Print or save this character sheet as PDF"><Printer size={16} aria-hidden="true" /> Print Sheet</button>}
             {canManage && <button type="button" onClick={() => setIsEditing(true)}><Pencil size={16} aria-hidden="true" />Edit page</button>}
+            {!canManage && canEditSheet && <button type="button" onClick={() => setShowSheetEditor(true)}><Pencil size={16} aria-hidden="true" />Edit character sheet</button>}
             {canManage && <details className="article-more">
               <summary title="More page actions" aria-label="More page actions"><MoreHorizontal size={18} /></summary>
               <button type="button" className="danger" disabled={isSaving} onClick={deletePage}><Trash2 size={16} aria-hidden="true" />Delete page</button>

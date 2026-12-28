@@ -188,6 +188,8 @@ export type WikiPageFrontmatter = {
   birthdate?: WorldDate;
   lastEditedBy?: string;
   assignee?: string;
+  /** Legacy assignment metadata; player sheet access no longer depends on it. */
+  sheetEditors?: string[];
   sheet?: TravellerSheet;
   inventory?: Array<{ name: string; qty?: number; value?: string; type?: string; equipped?: boolean; notes?: string }>;
   abilities?: Array<{ name: string; description?: string; type?: string; cost?: string; uses?: string; notes?: string }>;

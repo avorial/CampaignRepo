@@ -122,6 +122,7 @@ type SearchIndexDocument = {
   visibility?: "gm" | "players";
   approvalStatus?: "approved" | "unapproved" | "rejected";
   links?: string[];
+  playerLinks?: string[];
   backlinks?: string[];
   keyLinks?: string[];
   parent?: string;
@@ -150,6 +151,7 @@ function pageFromSearchDocument(doc: SearchIndexDocument): WikiPage {
     content: "",
     raw: "",
     outgoingLinks: (doc.links || []).map((target) => ({ target, label: target })),
+    playerOutgoingLinks: (doc.playerLinks || []).map((target) => ({ target, label: target })),
     backlinks: doc.backlinks || []
   };
 }

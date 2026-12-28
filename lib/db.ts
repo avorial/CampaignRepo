@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { slugify } from "@/lib/slug";
+import { parseWikiLinks, stripGmBlocks } from "@/lib/markdown";
 import type { AiConfig, ApiToken, Campaign, CampaignInvite, CampaignMembership, CampaignRole, SearchDocument, User } from "@/lib/types";
 
 const dataDir = path.join(process.cwd(), "data");
@@ -1134,18 +1135,44 @@ export function updateForkProposalStatus(id: number, status: "accepted" | "rejec
 }
 
 export function searchDocs(userId: number, query: string, campaignId?: number, mode: "gm" | "player" = "gm") {
-  const campaigns = listCampaigns(userId);
-  const ids = campaignId ? campaigns.filter((c) => c.id === campaignId).map((c) => c.id) : campaigns.map((c) => c.id);
-  if (!ids.length) return [];
-  const table = query.trim() ? "search_index(?)" : "search_index";
-  const params: unknown[] = query.trim() ? [query.trim()] : [];
-  const roles = new Map(campaigns.map((campaign) => [campaign.id, campaign.role]));
-  const rows = db.prepare(`SELECT * FROM ${table} WHERE campaignId IN (${ids.map(() => "?").join(",")}) ORDER BY rank LIMIT 50`).all(...params, ...ids) as any[];
-  return rows.filter((row) => {
-    const role = roles.get(Number(row.campaignId));
-    const playerSafe = row.visibility === "players" && row.approvalStatus === "approved";
-    return mode === "player" || role === "player" ? playerSafe : true;
-  });
+  const campaigns = listCampaigns(userId).filter(campaign => !campaignId || campaign.id === campaignId);
+  const rows: any[] = [];
+  for (const player of [false, true]) {
+    const ids = campaigns.filter(campaign => (mode === "player" || campaign.role === "player") === player).map(campaign => campaign.id);
+    if (!ids.length) continue;
+    const columns = player ? ["title", "category", "tags", "aliases", "playerText"] : ["search_index"];
+    const match = query.trim() ? `AND (${columns.map(column => `${column} MATCH ?`).join(" OR ")})` : "";
+    const matches = db.prepare(`SELECT search_index.*, rank AS searchRank,
+      (SELECT cached.pageJson FROM campaign_page_cache cached
+        WHERE cached.campaignId = search_index.campaignId AND cached.slug = search_index.slug) AS currentPageJson
+      FROM search_index
+      WHERE search_index.campaignId IN (${ids.map(() => "?").join(",")})
+      ${player ? `AND visibility = 'players' AND approvalStatus = 'approved'
+        AND NOT EXISTS (SELECT 1 FROM campaign_page_cache cached
+          WHERE cached.campaignId = search_index.campaignId AND cached.slug = search_index.slug
+          AND (CASE WHEN json_valid(cached.pageJson)
+            THEN json_extract(cached.pageJson, '$.frontmatter.visibility') = 'players'
+              AND json_extract(cached.pageJson, '$.frontmatter.approvalStatus') = 'approved'
+            ELSE 0 END) IS NOT 1)` : ""}
+      ${match} ORDER BY rank LIMIT 50`).all(...ids, ...(query.trim() ? columns.map(() => query.trim()) : [])) as any[];
+    rows.push(...matches.map(({ currentPageJson, ...row }) => {
+      if (!player) return row;
+      let current: import("@/lib/types").WikiPage | undefined;
+      try { if (currentPageJson) current = JSON.parse(currentPageJson); } catch { /* Invalid cache rows fail closed in SQL. */ }
+      const text = current?.raw ? stripGmBlocks(current.content || "") : row.playerText || "";
+      return {
+        ...row,
+        title: current?.frontmatter.name || row.title,
+        summary: stripGmBlocks(current?.frontmatter.summary ?? row.summary ?? ""),
+        text,
+        playerText: text,
+        links: parseWikiLinks(text).map(link => link.target).join(" "),
+        backlinks: "",
+        keyLinks: ""
+      };
+    }));
+  }
+  return rows.sort((a, b) => (a.searchRank || 0) - (b.searchRank || 0)).slice(0, 50).map(({ searchRank, ...row }) => row);
 }
 
 // === Page share links ===

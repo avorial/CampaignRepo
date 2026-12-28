@@ -47,6 +47,12 @@ describe("remote freshness window", () => {
 });
 
 describe("snapshot source labels", () => {
+  it("preserves player-only links in metadata snapshots", async () => {
+    const storage = { getTextFile: async () => ({ text: JSON.stringify([{ slug: "Published", title: "Published", visibility: "players", approvalStatus: "approved", links: ["Private", "Public"], playerLinks: ["Public"] }]) }) } as unknown as StorageAdapter;
+    const snapshot = await readSearchIndexPageSnapshot(storage);
+    expect(snapshot?.pages[0].playerOutgoingLinks).toEqual([{ target: "Public", label: "Public" }]);
+    expect(snapshot?.pages[0].frontmatter.visibility).toBe("players");
+  });
   it("labels each snapshot with the source it actually came from", async () => {
     const manifestStorage = {
       getTextFile: vi.fn(async () => ({

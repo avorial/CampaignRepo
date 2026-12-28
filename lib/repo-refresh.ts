@@ -41,8 +41,10 @@ export async function refreshRepository(
   if (!pages.ok || pageData.error || pageData.cache?.refreshError) {
     throw new Error(pageData.error || pageData.cache?.refreshError || "Page refresh failed.");
   }
-  const index = await request(`/api/campaigns/${campaignId}/search-index`, { method: "POST", cache: "no-store" });
-  const indexData = await index.json();
-  if (!index.ok || indexData.error) throw new Error(indexData.error || "Index rebuild failed.");
+  if (pageData.canRebuildIndex !== false) {
+    const index = await request(`/api/campaigns/${campaignId}/search-index`, { method: "POST", cache: "no-store" });
+    const indexData = await index.json();
+    if (!index.ok || indexData.error) throw new Error(indexData.error || "Index rebuild failed.");
+  }
   await notifyRepoRefreshed(campaignId, target);
 }

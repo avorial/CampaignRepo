@@ -42,6 +42,7 @@ export function normalizeFrontmatter(raw: Record<string, unknown>, fallbackName:
     knownToPlayers: Boolean(raw.knownToPlayers ?? raw.visibility === "players"),
     keyLinks: Array.isArray(raw.keyLinks) ? raw.keyLinks.map(String) : [],
     aliases: Array.isArray(raw.aliases) ? raw.aliases.map(String) : [],
+    sheetEditors: Array.isArray(raw.sheetEditors) ? [...new Set(raw.sheetEditors.map(String).map(email => email.trim().toLowerCase()).filter(Boolean))] : undefined,
     parent: raw.parent ? String(raw.parent) : undefined,
     cover: raw.cover ? String(raw.cover) : undefined,
     coverDisplay: ["auto", "portrait", "banner", "none"].includes(String(raw.coverDisplay))
@@ -3012,6 +3013,8 @@ export function renderMarkdown(
   visibleGroups?: Set<string>
 ) {
   content = expandIncludes(content, resolveInclude);
+  // Remove protected source before YAML/other transforms can introduce delimiters.
+  if (mode !== "gm") content = stripGmBlocks(content, visibleGroups);
   content = expandGalleries(content, resolveMedia);
   content = expandTravellerSheets(content);
   content = expandYellowKingParisSheets(content);

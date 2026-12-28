@@ -9,6 +9,7 @@ import { removePageFromSearchIndex, scheduleSearchIndexRebuild } from "@/lib/sea
 import { readPageCache, refreshPageCache, removePageFromCache, upsertPageInCache } from "@/lib/page-cache";
 import { findRepositoryManifestPage, removePageFromRepositoryManifest } from "@/lib/repository-manifest";
 import { markPageDirty, scheduleCampaignSync } from "@/lib/sync-queue";
+import { canEditCharacterSheet } from "@/lib/sheet-editing";
 
 export const dynamic = "force-dynamic";
 
@@ -72,7 +73,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (playerSafeMode) {
     const groups = getMemberGroups(campaign.id, user.id);
     const visibleGroups = groups.length ? new Set(groups) : undefined;
-    return NextResponse.json({ page: sanitizePlayerPage(page, visibleGroups) });
+    return NextResponse.json({ page: sanitizePlayerPage(page, visibleGroups), canEditSheet: canEditCharacterSheet(page) });
   }
   return NextResponse.json({ page });
 }

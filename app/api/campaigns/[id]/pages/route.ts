@@ -53,8 +53,10 @@ async function remoteSnapshot(storage: import("@/lib/storage").StorageAdapter, c
 async function listSnapshotLocalFirst(storage: import("@/lib/storage").StorageAdapter, campaign: NonNullable<ReturnType<typeof getCampaign>>): Promise<PageCacheSnapshot> {
   const local = readPageCache(campaign.id);
   if (storage.isLocal) {
-    // Local folders have no remote latency to hide; keep the index-first path.
-    return (await remoteSnapshot(storage, campaign.id)) || local;
+    // Local source is cheap to read and includes approval/visibility changes
+    // before the delayed portable-index rebuild has run.
+    try { return await refreshPageCache(storage, campaign); }
+    catch (error) { return { ...local, refreshError: error instanceof Error ? error.message : "Could not read campaign source." }; }
   }
   // Trust the local cache only if it isn't dramatically thinner than the last
   // remote index we saw. A cache swept to near-empty by a bad refresh must not
@@ -106,13 +108,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const cached = includeBodies ? readPageCache(campaign.id) : await listSnapshotLocalFirst(storage, campaign);
   const waitForRefresh = cached.pages.length === 0 || url.searchParams.get("refresh") === "wait";
   let snapshot;
+  let refreshError: string | undefined = cached.refreshError || undefined;
   try {
     snapshot = waitForRefresh ? await refreshPageCache(storage, campaign) : cached;
   } catch (error) {
-    return NextResponse.json(
-      { pages: cached.pages, error: error instanceof Error ? error.message : "Could not refresh campaign pages." },
-      { status: cached.pages.length ? 200 : 503 }
-    );
+    refreshError = error instanceof Error ? error.message : "Could not refresh campaign pages.";
+    if (!cached.pages.length) return NextResponse.json({ pages: [], error: refreshError }, { status: 503 });
+    snapshot = cached;
   }
   if (includeBodies && !waitForRefresh) refreshPageCacheInBackground(storage, campaign);
   const pages = snapshot.pages;
@@ -135,14 +137,16 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   // tools, and repair keep seeing the full set. Only nav and search hide them.
   const mutedTags = await loadMutedTags(campaign, user.githubToken).catch(() => [] as string[]);
   return NextResponse.json({
+    ...(refreshError ? { error: refreshError } : {}),
     pages: visiblePages,
+    canRebuildIndex: canManageCampaign(user.id, campaign.id),
     mutedTags,
     sync,
     cache: {
-      cached: !waitForRefresh,
+      cached: Boolean(refreshError) || !waitForRefresh,
       source: snapshot.source,
       refreshedAt: snapshot.refreshedAt,
-      refreshError: snapshot.refreshError
+      refreshError: refreshError || snapshot.refreshError
     }
   });
 }

@@ -24,6 +24,7 @@ export default async function CampaignPage({ params }: { params: Promise<{ id: s
   const { id } = await params;
   const campaign = getCampaign(user.id, Number(id));
   if (!campaign) redirect("/dashboard");
+  if (campaign.role === "player") redirect(`/campaigns/${campaign.id}/player`);
   const [theme, categories] = await Promise.all([
     loadCampaignTheme(campaign, user.githubToken),
     loadCampaignCategories(campaign, user.githubToken)

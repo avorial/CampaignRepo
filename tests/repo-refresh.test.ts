@@ -38,6 +38,16 @@ afterEach(async () => {
 });
 
 describe("repository refresh", () => {
+  it("refreshes regular-player views without calling the GM-only index writer", async () => {
+    const target = new EventTarget();
+    const reload = vi.fn();
+    const unsubscribe = subscribeToRepoRefresh(91, reload, target);
+    const request = vi.fn(() => json({ pages: [], canRebuildIndex: false }));
+    await expect(refreshRepository(91, request as typeof fetch, target)).resolves.toBeUndefined();
+    expect(request).toHaveBeenCalledOnce();
+    expect(reload).toHaveBeenCalledOnce();
+    unsubscribe();
+  });
   it("finds the refresh target for new campaigns and every nested campaign view", () => {
     for (const path of ["/campaigns/91", "/campaigns/91/sessions", "/campaigns/91/pages/New-Page", "/campaigns/92/health"]) {
       expect(campaignIdFromPath(path)).toBe(path.includes("/92") ? 92 : 91);

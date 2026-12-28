@@ -1,6 +1,7 @@
 "use client";
 
 import ArticleContent from "@/app/components/article-content";
+import { Pencil } from "lucide-react";
 
 import { renderArticle } from "@/lib/article";
 
@@ -21,8 +22,11 @@ export default function PlayerPortalClient({ campaign, categories }: { campaign:
   const [tab, setTab] = useState<"lore" | "quests">("lore");
   const [pages, setPages] = useState<WikiPage[]>([]);
   const [selectedSlug, setSelectedSlug] = useState("");
+  const [sheetPermissions, setSheetPermissions] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [pagesLoading, setPagesLoading] = useState(true);
   const [suggestTitle, setSuggestTitle] = useState("");
   const [suggestCategory, setSuggestCategory] = useState(categories[0]?.id || "lore");
   const [suggestSummary, setSuggestSummary] = useState("");
@@ -31,15 +35,21 @@ export default function PlayerPortalClient({ campaign, categories }: { campaign:
   const [quests, setQuests] = useState<PlayerQuest[]>([]);
   const [questsLoaded, setQuestsLoaded] = useState(false);
 
-  function loadPages() {
-    return fetch(`/api/campaigns/${campaign.id}/pages?mode=player`)
-      .then((res) => res.json())
+  function loadPages(forceRefresh = false) {
+    setPagesLoading(true);
+    return fetch(`/api/campaigns/${campaign.id}/pages?mode=player${forceRefresh ? "&refresh=wait" : ""}`, { cache: "no-store" })
+      .then(async res => {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not load player-visible pages.");
+        return data;
+      })
       .then((data) => {
         const safePages = Array.isArray(data.pages) ? data.pages : [];
+        setLoadError(data.error || "");
         const hashSlug = window.location.hash.replace(/^#/, "");
         setPages(safePages);
         setSelectedSlug((current) => current || (safePages.some((page: WikiPage) => page.slug === hashSlug) ? hashSlug : safePages[0]?.slug || ""));
-      });
+      }).finally(() => setPagesLoading(false));
   }
 
   async function loadArticle(slug: string) {
@@ -51,6 +61,7 @@ export default function PlayerPortalClient({ campaign, categories }: { campaign:
       return;
     }
     const data = await response.json();
+    setSheetPermissions(current => ({ ...current, [slug]: data.canEditSheet === true }));
     if (data.page) setPages((current) => current.map((page) => page.slug === slug ? data.page : page));
   }
 
@@ -65,7 +76,7 @@ export default function PlayerPortalClient({ campaign, categories }: { campaign:
     }
   });
 
-  useEffect(() => { loadPages(); }, [campaign.id]);
+  useEffect(() => { loadPages().catch(error => setLoadError(error.message || "Could not load player-visible pages.")); }, [campaign.id]);
   useEffect(() => {
     loadArticle(selectedSlug).catch(() => setMessage("Could not load article."));
   }, [campaign.id, selectedSlug]);
@@ -181,6 +192,7 @@ export default function PlayerPortalClient({ campaign, categories }: { campaign:
 
   return (
     <section className="player-portal">
+      {loadError && <div className="player-access-error" role="alert"><p>{loadError}</p><button type="button" disabled={pagesLoading} onClick={() => { void loadPages(true).catch(error => setLoadError(error.message)); }}>Retry</button></div>}
       <div className="tab-row player-tab-row">
         <button type="button" className={tab === "lore" ? "tab-btn active" : "tab-btn"} onClick={() => switchTab("lore")}>Lore</button>
         <button type="button" className={tab === "quests" ? "tab-btn active" : "tab-btn"} onClick={() => switchTab("quests")}>Quests</button>
@@ -206,7 +218,7 @@ export default function PlayerPortalClient({ campaign, categories }: { campaign:
                   <span>{categoryLabels.get(page.frontmatter.category) || page.frontmatter.category}</span>
                 </button>
               ))}
-              {!filteredPages.length && <p className="muted">No approved player-visible pages match.</p>}
+              {!filteredPages.length && !loadError && <p className="muted" role="status">{pagesLoading ? "Loading player pages..." : "No approved player-visible pages match."}</p>}
             </div>
             <form className="player-suggestion-form" onSubmit={submitSuggestion}>
               <h3>Suggest an Addition</h3>
@@ -238,12 +250,13 @@ export default function PlayerPortalClient({ campaign, categories }: { campaign:
             {selectedPage ? (
               <>
                 <div className="player-reader-actions">
+                  {sheetPermissions[selectedPage.slug] && <a className="button" href={`/campaigns/${campaign.id}/pages/${selectedPage.slug}`}><Pencil size={16} />Edit character sheet</a>}
                   <button type="button" className="secondary" onClick={copyHandoutLink}>Copy Link</button>
                 </div>
                 <ArticleContent html={preview} onClick={onPreviewClick} />
               </>
             ) : (
-              <p className="muted">No approved player-visible pages yet.</p>
+              <p className="muted">{pagesLoading ? "Loading player pages..." : loadError ? "Player pages could not be loaded." : "No approved player-visible pages yet."}</p>
             )}
           </article>
         </>

@@ -14,6 +14,7 @@ export function sanitizePlayerPage(page: WikiPage, visibleGroups?: Set<string>):
     ...page.frontmatter,
     summary: stripGmBlocks(page.frontmatter.summary || "", visibleGroups),
     sourceImport: undefined,
+    sheetEditors: undefined,
     relationships: page.frontmatter.relationships?.filter((relationship) => !relationship.hidden)
   };
   return {

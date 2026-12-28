@@ -5980,6 +5980,45 @@ button.danger:hover:not(:disabled) { background: #c0392b; }
 }
 
 /* sheet editor */
+.character-sheet-editor {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-soft);
+  padding: 20px;
+  min-width: 0;
+}
+.player-access-error { grid-column: 1 / -1; border: 1px solid var(--border-soft); padding: 12px; }
+.player-access-error p { margin: 0 0 10px; }
+.sheet-edit-toolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  border-bottom: 1px solid var(--border-soft);
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+}
+.sheet-edit-toolbar h2 { font-size: 20px; margin: 0 auto 0 0; overflow-wrap: anywhere; }
+.sheet-edit-form, .sheet-edit-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+.sheet-edit-fields { border-top: 1px solid var(--border-soft); padding-top: 14px; margin-top: 14px; }
+.sheet-edit-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sheet-edit-fields > fieldset, .sheet-edit-fields > .sheet-edit-array-row, .sheet-edit-fields > button,
+.sheet-edit-fields > label:has(textarea) { grid-column: 1 / -1; }
+.sheet-edit-fields legend { font-weight: 600; padding: 0; margin-bottom: 8px; text-transform: capitalize; }
+.sheet-edit-fields label, .sheet-edit-form > label { display: grid; gap: 5px; min-width: 0; text-transform: none; }
+.sheet-edit-fields input, .sheet-edit-form textarea { max-width: 100%; min-width: 0; }
+.sheet-edit-array-row { display: grid; grid-template-columns: minmax(0, 1fr) 36px; gap: 8px; align-items: end; }
+.sheet-edit-array-row > fieldset { grid-column: 1; }
+@media (max-width: 600px) {
+  .sheet-edit-fields { grid-template-columns: minmax(0, 1fr); }
+  .sheet-edit-toolbar h2 { flex-basis: 100%; }
+}
 .tsheet-editor { display: grid; gap: 8px; }
 .tsheet-editor-chars { display: grid; gap: 6px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tsheet-editor-chars label { font-size: var(--text-label-sm); }

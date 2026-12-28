@@ -30,7 +30,9 @@ export default async function PlayerPortalPage({ params }: { params: Promise<{ i
           <p className="muted">Approved handouts, public lore, and player-safe search.</p>
         </div>
         <div className="topbar-actions">
-          <Link className="button secondary" href={`/campaigns/${campaign.id}`}>Campaign Workspace</Link>
+          {campaign.role === "player"
+            ? <Link className="button secondary" href="/dashboard">All campaigns</Link>
+            : <Link className="button secondary" href={`/campaigns/${campaign.id}`}>Campaign Workspace</Link>}
         </div>
       </header>
       <PlayerPortalClient campaign={campaign} categories={categories} />

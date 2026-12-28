@@ -21,7 +21,7 @@ export default function RepoRefreshButton() {
   async function refresh() {
     if (!campaignId || busy) return;
     setBusy(true);
-    setMessage("Refreshing repo and indexes...");
+    setMessage("Refreshing campaign...");
     setFailed(false);
     try {
       await refreshRepository(campaignId);
@@ -39,7 +39,7 @@ export default function RepoRefreshButton() {
   return (
     <div className="repo-refresh-fab">
       {message && <span className={failed ? "repo-refresh-status error" : "repo-refresh-status"}>{message}</span>}
-      <button type="button" className="repo-refresh-btn" onClick={refresh} disabled={busy} title="Reload repo content, rebuild indexes, and update the current view" aria-busy={busy}>
+      <button type="button" className="repo-refresh-btn" onClick={refresh} disabled={busy} title="Reload campaign content and update the current view" aria-busy={busy}>
         <RefreshCw size={16} aria-hidden="true" />
         {busy ? "Refreshing..." : "Refresh repo"}
       </button>

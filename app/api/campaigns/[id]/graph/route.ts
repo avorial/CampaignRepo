@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { getCampaign } from "@/lib/db";
-import { parsePage, stripGmBlocks } from "@/lib/markdown";
+import { sanitizePlayerPage } from "@/lib/public-site";
 import { aliasMapFromPages, resolveTarget } from "@/lib/links";
 import { readPageCache, readSearchIndexPageSnapshot, refreshPageCache } from "@/lib/page-cache";
 import { getStorageAdapter } from "@/lib/storage";
@@ -98,9 +98,16 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
 
   const cached = (await readSearchIndexPageSnapshot(storage)) || readPageCache(campaign.id);
   const snapshot = cached.pages.length ? cached : await refreshPageCache(storage, campaign);
+  const workingPages = new Map(readPageCache(campaign.id).pages.map(page => [page.slug, page]));
   const allPages =
     campaign.role === "player"
-      ? snapshot.pages.map((page) => parsePage(page.slug, stripGmBlocks(page.raw), page.sha))
+      ? snapshot.pages.filter(page => {
+          const working = workingPages.get(page.slug);
+          return visibleForRole(page, "player") && (!working?.raw || visibleForRole(working, "player"));
+        }).map(page => {
+          const working = workingPages.get(page.slug);
+          return sanitizePlayerPage(working?.raw ? working : page);
+        })
       : snapshot.pages;
 
   const pages = allPages.filter((page) => visibleForRole(page, campaign.role));
@@ -126,7 +133,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       const target = resolveTarget(aliases, rel.target);
       const missing = !visibleSlugs.has(target);
       if (campaign.role !== "player" || !missing) {
-        edges.push({ source: page.slug, target, label: rel.label || rel.type, missing, relType: rel.type, relEditable: true });
+        edges.push({ source: page.slug, target, label: rel.label || rel.type, missing, relType: rel.type, relEditable: campaign.role !== "player" });
       }
     }
     if (page.frontmatter.parent) {
@@ -170,7 +177,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     }))
     .sort((a, b) => (a.eventDate || "9999").localeCompare(b.eventDate || "9999") || a.name.localeCompare(b.name));
 
-  const familyTrees = await loadFamilyTrees(campaign.id, storage, pages);
+  const familyTrees = campaign.role === "player" ? [] : await loadFamilyTrees(campaign.id, storage, pages);
 
   return NextResponse.json({ nodes, edges, timeline, familyTrees });
 }

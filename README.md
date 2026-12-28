@@ -202,6 +202,36 @@ Articles use one title and summary, followed by the page's authored sections. A 
 
 The editor's image-placement setting maps to `coverDisplay`: `auto` or `portrait` for the sidebar, `banner` for a full-width uncropped image, and `none` to suppress only the generated primary image. Authored body images and galleries remain intact.
 
+### Character Sheet Editors
+
+Every campaign member with the Player role can choose **Edit character sheet**
+on any approved, player-visible character page, including from the player portal.
+No individual sheet assignment is needed. Owners and GMs retain full campaign
+management. Players remain read-only on other page types; private and unapproved
+character sheets remain protected.
+
+The scoped editor supports the existing YAML sheet formats, legacy Markdown
+character pages, and sheet/inventory/resource properties. Player saves retain
+GM blocks, named-secret blocks, approval state, imports, and permission metadata.
+Hidden sections and legacy assignment emails are not sent to the player editor.
+Stale saves are rejected and drafts are retained in the current browser session.
+Git write failures use the existing durable sync queue.
+
+This is a shared application feature for **every chronicle**, including existing
+campaigns and newly created ones, once the updated CampaignRepo version is deployed.
+No per-chronicle migration, repository rewrite, or sheet assignment is required.
+Legacy `sheetEditors` metadata is preserved but no longer controls
+access. A player must still be a member of the campaign to edit its sheets.
+
+Regular campaign members with the Player role land in the Player Portal when
+opening a campaign. They can read approved player-visible pages without a
+GitHub connection or GM privileges. The campaign's configured repository access
+is used on the server. Private and unapproved pages remain excluded from page
+lists, World graphs, and search, including cached fallback responses. Reading
+public content does not grant permission to edit lore, NPCs, or campaign settings.
+The shared Refresh repo button reloads player content without attempting the
+GM-only index writer; only owners/GMs can request that rebuild.
+
 ### Visibility and Reviews
 
 A page must be both `visibility: players` and `approvalStatus: approved` to appear in player views. GM-only blocks, protected summary text, source-import metadata, and hidden relationships are stripped from player reads. Keep private motives and scene instructions inside `:::gm` blocks; Health flags explicitly labeled private sections left outside those blocks.

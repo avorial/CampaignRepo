@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => {
   }
   return {
     GitHubError,
+    role: "owner",
     getTextFile: vi.fn(),
     putFile: vi.fn(),
     commitFiles: vi.fn(),
@@ -29,9 +30,10 @@ vi.mock("@/lib/auth", () => ({
   requireUser: vi.fn(async () => ({ id: 1, name: "GM", githubToken: "token" }))
 }));
 vi.mock("@/lib/db", () => ({
-  getCampaign: vi.fn(() => ({ id: 2, owner: "owner", repo: "repo", branch: "main", gameType: "Traveller" })),
+  getCampaign: vi.fn(() => ({ id: 2, owner: "owner", repo: "repo", branch: "main", gameType: "Traveller", role: mocks.role })),
+  getMemberGroups: vi.fn(() => []),
   getCampaignRepositoryToken: vi.fn(() => "token"),
-  canManageCampaign: vi.fn(() => true)
+  canManageCampaign: vi.fn(() => mocks.role !== "player")
 }));
 vi.mock("@/lib/github", () => ({
   GitHubError: mocks.GitHubError,
@@ -83,6 +85,7 @@ function createPage(name: string) {
 
 describe("page creation", () => {
   beforeEach(() => {
+    mocks.role = "owner";
     mocks.getTextFile.mockReset();
     mocks.putFile.mockReset();
     mocks.commitFiles.mockReset();
@@ -200,6 +203,24 @@ describe("page creation", () => {
     expect(body.cache.cached).toBe(false);
     expect(mocks.refreshPageCache).toHaveBeenCalledOnce();
     expect(mocks.refreshPageCacheInBackground).not.toHaveBeenCalled();
+  });
+
+  it("keeps cached public pages readable and sanitized when a player refresh fails", async () => {
+    mocks.role = "player";
+    const published = { ...cachedPage, content: "Public text. :::gmSECRET BODY:::", raw: "SECRET RAW", frontmatter: { ...cachedPage.frontmatter, visibility: "players", approvalStatus: "approved", sheetEditors: ["private@example.test"] } };
+    const privatePage = { ...cachedPage, slug: "PRIVATE PAGE", frontmatter: { ...cachedPage.frontmatter, visibility: "gm" } };
+    mocks.readPageCache.mockReturnValue({ pages: [published, privatePage], refreshedAt: "now", refreshError: null });
+    mocks.refreshPageCache.mockRejectedValue(new Error("GitHub unavailable"));
+    const response = await GET(new Request("http://localhost/api/campaigns/2/pages?body=1&refresh=wait"), { params: Promise.resolve({ id: "2" }) });
+    const result = await response.json();
+    expect(response.status).toBe(200);
+    expect(result.pages).toHaveLength(1);
+    expect(result.canRebuildIndex).toBe(false);
+    expect(result.pages[0].content).toContain("Public text");
+    expect(JSON.stringify(result)).not.toContain("SECRET");
+    expect(JSON.stringify(result)).not.toContain("PRIVATE PAGE");
+    expect(JSON.stringify(result)).not.toContain("private@example.test");
+    expect(result.cache).toMatchObject({ cached: true, refreshError: "GitHub unavailable" });
   });
 
   it("creates a page when the generated slug is unused", async () => {
