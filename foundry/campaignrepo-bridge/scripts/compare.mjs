@@ -18,6 +18,13 @@ export const fingerprint = {
   tables: (doc) => hash([doc.name, doc.formula, [...doc.results].map((r) => [[...r.range], r.description ?? ""]).sort((a, b) => a[0][0] - b[0][0])])
 };
 
+/** True for the pictures Foundry and game systems hand out themselves, which nobody chose. */
+export const isStockPicture = (src) => !src || /^(icons\/svg|systems\/[^/]+\/icons)\//.test(src);
+export const tokenPicture = (doc) => doc.prototypeToken?.texture?.src;
+
+/** Before 0.2.1 an update gave an actor its picture but left the token without one. */
+const lacksTokenPicture = (doc, flags) => Boolean(flags.img) && flags.token === undefined && doc.img === flags.img && isStockPicture(tokenPicture(doc));
+
 /**
  * Decide what each catalog entry would do. Statuses:
  *   new      not in this world yet
@@ -46,7 +53,7 @@ export function compare(kind, entries, collection) {
     const row = { kind, id, entry, name: entry.name, docs: doc ? [doc] : [] };
     if (doc) {
       const flags = doc.flags[MODULE_ID];
-      if (flags.hash === entry.hash) return { ...row, status: "current" };
+      if (flags.hash === entry.hash) return { ...row, status: kind === "actors" && lacksTokenPicture(doc, flags) ? "update" : "current" };
       const edited = fingerprint[kind] && flags.local !== fingerprint[kind](doc, entry);
       return { ...row, status: edited ? "edited" : "update" };
     }

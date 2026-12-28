@@ -38,6 +38,7 @@ Pictures are copied into the `campaignrepo` folder of Foundry's user data.
 - **Actors you already have.** One with the same name is connected to its wiki page and gets a **Wiki** button on its sheet. Nothing else about it changes.
 - **Stats.** They are filled in once: when the module creates an actor, or later if the actor it created is still completely blank. Other updates only refresh the name, picture and description, and only where you have not changed them.
 - **Journals and roll tables edited in Foundry.** They are marked "Edited here" and replaced only if you tick them and confirm.
+- **Pictures.** An update changes an actor's picture and its token image only where you have not chosen your own. Tokens already placed on a scene keep the image they have.
 - **Your scenes.** Tokens, walls, lights, your own notes and any pin you dragged stay as they are.
 
 Pages removed from the wiki are not deleted from Foundry.

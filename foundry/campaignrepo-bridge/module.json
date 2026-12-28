@@ -2,7 +2,7 @@
   "id": "campaignrepo-bridge",
   "title": "CampaignRepo Bridge",
   "description": "Pick scenes, actors, items, journals and roll tables from a CampaignRepo wiki and add or update them in this world, without overwriting your stats or edits.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "authors": [{ "name": "avorial", "url": "https://github.com/avorial" }],
   "compatibility": { "minimum": "13", "verified": "14" },
   "esmodules": ["scripts/main.mjs"],

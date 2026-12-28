@@ -1,6 +1,6 @@
 import { MODULE_ID, stableId } from "./ids.mjs";
 import { mediaTarget, repoFolder } from "./catalog.mjs";
-import { fingerprint } from "./compare.mjs";
+import { fingerprint, isStockPicture, tokenPicture } from "./compare.mjs";
 import { pooled } from "./github.mjs";
 import { isBlank, travellerActor } from "./traveller.mjs";
 
@@ -215,7 +215,15 @@ export class Importer {
       // Change a field only while it still holds what the last import put there.
       const last = doc.flags[MODULE_ID], change = { [`flags.${MODULE_ID}`]: flags };
       if (doc.name === last.name) change.name = entry.name;
-      if (img && (!last.img || doc.img === last.img)) change.img = img;
+      if (img && (last.img ? doc.img === last.img : isStockPicture(doc.img))) change.img = img;
+      if (isActor && img && (change.img || doc.img === img)) {
+        // The token follows the picture unless someone gave it one of its own.
+        const token = tokenPicture(doc), ours = last.token ?? last.img;
+        if (token === ours || (!last.token && (token === doc.img || isStockPicture(token)))) {
+          change["prototypeToken.texture.src"] = img;
+          flags.token = img;
+        } else flags.token = last.token ?? "";
+      }
       if (path && (getPath(doc, path) ?? "") === (last.stored ?? last.description)) change[path] = description;
       await doc.update(change);
       if (path && change[path] !== undefined) await doc.update({ [`flags.${MODULE_ID}.stored`]: getPath(doc, path) ?? "" });
@@ -234,6 +242,7 @@ export class Importer {
     const data = { _id: row.id, name: entry.name, type, folder: await this.#folder(documentName, isActor ? entry.type : null), system: {}, flags: flagged(flags) };
     if (img) data.img = img;
     if (isActor) {
+      if (img) data.flags[MODULE_ID].token = img;
       data.prototypeToken = { name: entry.name, actorLink: entry.type === "character", ...(img ? { texture: { src: img } } : {}) };
       const built = this.#stats(entry, type);
       if (built) Object.assign(data, { system: built.system, items: built.items });

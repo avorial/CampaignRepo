@@ -220,6 +220,47 @@ describe("actors", () => {
     expect(rowOf(catalog, "actors", "Mara").status).toBe("current");
   });
 
+  it("gives the token its picture when the wiki gains or changes one, but never replaces a chosen image", async () => {
+    const bare = { ...base, "wiki/pages/Mara.md": page("Mara", "No picture yet") }, token = () => [...world.actors][0].prototypeToken.texture?.src;
+    const stock = "systems/mgt2e/icons/actors/traveller-red.svg";
+    const changed = { ...base, "wiki/media/Mara Face.png": "a different picture", "wiki/media/New.png": "new" };
+    changed["wiki/pages/Mara.md"] = base["wiki/pages/Mara.md"].replace("Mara%20Face.png", "New.png");
+    // [actor picture, token image] as they stand before the update, and what they should become.
+    for (const [img, src, wantImg, wantToken] of [
+      [stock, "icons/svg/mystery-man.svg", "wiki", "wiki"], [stock, stock, "wiki", "wiki"], [stock, undefined, "wiki", "wiki"],
+      [stock, "worlds/a/top-down.webp", "wiki", "worlds/a/top-down.webp"],
+      ["worlds/a/mine.webp", "icons/svg/mystery-man.svg", "worlds/a/mine.webp", "icons/svg/mystery-man.svg"]
+    ]) {
+      world = installFakeFoundry();
+      await importRows(bare, await catalogOf(bare), "actors", ["Mara"]);
+      const actor = [...world.actors][0];
+      await actor.update({ img, "prototypeToken.texture": { src } });
+      for (const files of [base, changed]) {
+        const catalog = await catalogOf(files), expected = catalog.actors.find((a) => a.name === "Mara").img;
+        await importRows(files, catalog, "actors", ["Mara"]);
+        expect(actor.img, `${img} + ${src}`).toBe(wantImg === "wiki" ? expected : wantImg);
+        expect(token(), `${img} + ${src}`).toBe(wantToken === "wiki" ? expected : wantToken);
+        expect(rowOf(catalog, "actors", "Mara").status).toBe("current");
+      }
+    }
+  });
+
+  it("offers an actor whose picture arrived through an older version without reaching its token", async () => {
+    const catalog = await catalogOf(base);
+    await importRows(base, catalog, "actors", ["Mara"]);
+    const actor = [...world.actors][0];
+    delete actor.flags["campaignrepo-bridge"].token;
+    expect(rowOf(catalog, "actors", "Mara").status).toBe("current");
+    actor.prototypeToken.texture.src = "icons/svg/mystery-man.svg";
+    expect(rowOf(catalog, "actors", "Mara").status).toBe("update");
+    await importRows(base, catalog, "actors", ["Mara"]);
+    expect(actor.prototypeToken.texture.src).toBe(actor.img);
+    expect(rowOf(catalog, "actors", "Mara").status).toBe("current");
+    // A mystery token chosen afterwards is the GM's decision, so it is not offered again.
+    actor.prototypeToken.texture.src = "icons/svg/mystery-man.svg";
+    expect(rowOf(catalog, "actors", "Mara").status).toBe("current");
+  });
+
   it("refreshes a description nobody has edited", async () => {
     await importRows(base, await catalogOf(base), "actors", ["Mara"]);
     const files = { ...base, "wiki/pages/Mara.md": base["wiki/pages/Mara.md"].replace("About Mara", "Rewritten") };
