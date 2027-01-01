@@ -1,7 +1,7 @@
 ﻿import { NextResponse } from "next/server";
 import { templateDirName } from "@/lib/templates";
-import { requireUser } from "@/lib/auth";
-import { canManageCampaign, getCampaign } from "@/lib/db";
+import { campaignRequest } from "@/lib/campaign-request";
+import type { getCampaign } from "@/lib/db";
 import { getStorageAdapter, isNotFoundError } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
@@ -37,22 +37,18 @@ async function validate(storage: NonNullable<ReturnType<typeof getStorageAdapter
 }
 
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
-  const user = await requireUser();
-  const { id } = await params;
-  const campaign = getCampaign(user.id, Number(id));
-  if (!campaign) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  if (!canManageCampaign(user.id, campaign.id)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const context = await campaignRequest(params, "manager");
+  if (context.error) return context.error;
+  const { campaign, user } = context;
   const storage = getStorageAdapter(campaign);
   if (!storage) return NextResponse.json({ error: "Not found" }, { status: 404 });
   return NextResponse.json(await validate(storage, campaign));
 }
 
 export async function POST(_: Request, { params }: { params: Promise<{ id: string }> }) {
-  const user = await requireUser();
-  const { id } = await params;
-  const campaign = getCampaign(user.id, Number(id));
-  if (!campaign) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  if (!canManageCampaign(user.id, campaign.id)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const context = await campaignRequest(params, "manager");
+  if (context.error) return context.error;
+  const { campaign, user } = context;
   const storage = getStorageAdapter(campaign, user.githubToken);
   if (!storage) return NextResponse.json({ error: "Not found" }, { status: 404 });
   await storage.initializeRepo(campaign);

@@ -1,6 +1,5 @@
 ﻿import { NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth";
-import { canManageCampaign, getCampaign } from "@/lib/db";
+import { campaignRequest } from "@/lib/campaign-request";
 import { getStorageAdapter } from "@/lib/storage";
 import { parsePage } from "@/lib/markdown";
 import { playerSecretRisks } from "@/lib/page-privacy";
@@ -22,11 +21,9 @@ function slugFromPagePath(path: string) {
 }
 
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
-  const user = await requireUser();
-  const { id } = await params;
-  const campaign = getCampaign(user.id, Number(id));
-  if (!campaign) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  if (!canManageCampaign(user.id, campaign.id)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const context = await campaignRequest(params, "manager");
+  if (context.error) return context.error;
+  const { campaign } = context;
   const storage = getStorageAdapter(campaign);
   if (!storage) return NextResponse.json({ error: "Not found" }, { status: 404 });
 

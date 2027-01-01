@@ -1,8 +1,7 @@
 ﻿import { NextResponse } from "next/server";
 import { z } from "zod";
 import yaml from "yaml";
-import { requireUser } from "@/lib/auth";
-import { canManageCampaign, getCampaign } from "@/lib/db";
+import { campaignRequest } from "@/lib/campaign-request";
 import { getStorageAdapter } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
@@ -18,11 +17,9 @@ async function readCampaignYaml(storage: Awaited<ReturnType<typeof getStorageAda
 }
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const user = await requireUser();
-  const { id } = await params;
-  const campaign = getCampaign(user.id, Number(id));
-  if (!campaign) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  if (campaign.role !== "owner" && campaign.role !== "gm") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const context = await campaignRequest(params, "manager");
+  if (context.error) return context.error;
+  const { campaign, user } = context;
   const storage = getStorageAdapter(campaign, user.githubToken);
   const { data } = await readCampaignYaml(storage);
   const groups = Array.isArray(data.groups) ? data.groups.map(String) : [];
@@ -30,15 +27,13 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 }
 
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const user = await requireUser();
-  const { id } = await params;
-  const campaign = getCampaign(user.id, Number(id));
-  if (!campaign) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  if (!canManageCampaign(user.id, campaign.id)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const context = await campaignRequest(params, "manager", { request: req, schema: z.object({ groups: z.array(z.string()) }) });
+  if (context.error) return context.error;
+  const { campaign, user } = context;
   const storage = getStorageAdapter(campaign, user.githubToken);
   if (!storage) return NextResponse.json({ error: "No storage" }, { status: 400 });
 
-  const input = z.object({ groups: z.array(z.string()) }).parse(await req.json());
+  const input = context.input!;
   const { data, sha } = await readCampaignYaml(storage);
   data.groups = input.groups;
   await storage.putFile(CAMPAIGN_YAML, yaml.stringify(data), "CampaignRepo: update secret groups", sha);
