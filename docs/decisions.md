@@ -28,13 +28,13 @@ Add an entry when a choice would surprise someone, or when undoing it would be c
 
 ## 10. Conflicts are shown, never merged silently
 
-**14 July 2026, 09201f4.** When a queued save finds that the page also changed in storage, neither copy is overwritten. The Health page offers "Keep local" or "Take remote". A page deleted in storage is the exception: the queued save creates it again. See [sync-queue.ts](../lib/sync-queue.ts).
+**14 July 2026, 09201f4.** When a queued save finds that the page also changed in storage, neither copy is overwritten. The Health page offers "Keep local" or "Take remote". A missing GitHub file with a known base now stays pending for recovery. See [sync-queue.ts](../lib/sync-queue.ts).
 
 **Cost:** the choice is for the whole page. A true merge needs the original text, which the app doesn't store.
 
 ## 9. A failed save is kept and retried
 
-**14 July 2026, 09201f4.** An edit must not be lost because GitHub is down. When saving an existing page or a character sheet fails for any reason other than someone else having changed it, the edit is kept in SQLite and retried, and the waiting pages go up together in one commit. Creating a page, bulk edits and MCP writes don't use this queue: if they fail, you get an error. A sheet save first reads the sheet from storage. If that read fails, you get an error and nothing is kept. See [sync-queue.ts](../lib/sync-queue.ts).
+**14 July 2026, 09201f4.** The original fallback preserved edits after a failed write. GitHub editor saves now use SQLite first and batch uploads after 15 minutes. Player sheet saves still check live permissions. Creation, bulk edits and MCP writes remain direct. See [sync-queue.ts](../lib/sync-queue.ts).
 
 ## 8. Page lists are served locally, and GitHub is checked every five minutes
 

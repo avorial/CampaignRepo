@@ -302,7 +302,11 @@ The **Maintenance** menu in campaign settings groups search, synchronization, an
 | Sync now | Flush queued local page edits to Git |
 | Repair structure | Create missing required folders and starter files |
 
-Saving a page or a character sheet is refused if the file changed in storage since you opened it; if the write fails for any other reason, CampaignRepo keeps the edit in its database and retries it in the background. A sheet save reads the file first, and if that read fails it returns an error and nothing is queued. Other writes, such as creating a page or importing, don't use this queue. Check sync status and campaign health when work has not reached Git or when a view disagrees with the source files.
+When you edit an existing GitHub-backed page or character sheet, CampaignRepo saves the edit in SQLite on the server. Back up the database as well as the repository. Until sync completes, GitHub does not contain the latest edits.
+
+The first change starts a 15-minute timer for the campaign. Later edits join the same batch without delaying it. Saving unchanged content skips the queue. Reverting all pending edits before upload cancels the batch. **Sync now** sends changes early. The page upload queue makes no GitHub requests when empty. Search and navigation indexes are updated separately after an upload. Check **Health** for failures and conflicts. A missing previously synced file stays pending until you restore it on GitHub.
+
+A GM can edit a cached sheet while GitHub is unavailable. Players still need a live permission check. New pages, imports, bulk changes and MCP writes go directly to storage. Local-folder campaigns continue to write files directly.
 
 Generated indexes can be rebuilt. Do not replace real campaign content with an index snapshot.
 

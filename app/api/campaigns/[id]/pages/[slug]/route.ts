@@ -8,7 +8,7 @@ import { playerView } from "@/lib/player-view";
 import { removePageFromSearchIndex, scheduleSearchIndexRebuild } from "@/lib/search";
 import { readPageCache, refreshPageCache, removePageFromCache, upsertPageInCache } from "@/lib/page-cache";
 import { findRepositoryManifestPage, removePageFromRepositoryManifest } from "@/lib/repository-manifest";
-import { markPageDirty, scheduleCampaignSync } from "@/lib/sync-queue";
+import { queuePageEdit, listDirtySlugs, markPageDirty, scheduleCampaignSync } from "@/lib/sync-queue";
 import { canEditCharacterSheet } from "@/lib/sheet-editing";
 
 export const dynamic = "force-dynamic";
@@ -92,16 +92,35 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     lastEditedBy: input.ai ? "AI via CampaignRepo" : user.name
   };
   const raw = serializePage(frontmatter, input.content);
-  let sha = input.sha;
-  if (!sha) {
-    const current = await storage.getTextFile(`wiki/pages/${slug}.md`);
-    sha = current.sha;
+  let result;
+  if (campaign.storageBackend === "github") {
+    const queued = queuePageEdit(campaign, slug, raw, input.sha);
+    if (!queued) {
+      const latest = readPageCache(campaign.id).pages.find(candidate => candidate.slug === slug);
+      return NextResponse.json({ conflict: true, latest, error: "Reload the page and check for sync conflicts before saving." }, { status: 409 });
+    }
+    result = { ok: true, sha: queued.page.sha, syncPending: queued.pending, message: queued.pending ? "Saved locally. GitHub sync is queued." : "Up to date." };
+    if (queued.unchanged) return NextResponse.json(result);
+  } else {
+    const path = `wiki/pages/${slug}.md`;
+    const sha = input.sha || (await storage.getTextFile(path)).sha;
+    try {
+      const saved = await storage.putFile(path, raw, `CampaignRepo: update ${frontmatter.name || slug}`, sha);
+      upsertPageInCache(campaign.id, parsePage(slug, raw, saved.sha), true);
+      scheduleSearchIndexRebuild(campaign);
+      result = { ok: true, sha: saved.sha };
+    } catch (error) {
+      if (!isConflictError(error)) {
+        markPageDirty(campaign.id, parsePage(slug, raw, sha), sha);
+        scheduleCampaignSync(campaign);
+        return NextResponse.json({ ok: true, syncPending: true, message: "Saved in the database. The file write will retry." });
+      }
+      const latest = await storage.getTextFile(path);
+      return NextResponse.json({ conflict: true, latest: parsePage(slug, latest.text, latest.sha),
+        error: "This page changed after you opened it. Reload before saving." }, { status: 409 });
+    }
   }
   try {
-    const saved = await storage.putFile(`wiki/pages/${slug}.md`, raw, `CampaignRepo: update ${frontmatter.name || slug}`, sha);
-    upsertPageInCache(campaign.id, parsePage(slug, raw, saved.sha));
-    scheduleSearchIndexRebuild(campaign);
-
     // Notify GMs when a player-visible page is submitted for review
     if (frontmatter.approvalStatus === "unapproved" && frontmatter.visibility === "players") {
       const gmIds = getCampaignGmUserIds(campaign.id).filter((uid) => uid !== user.id);
@@ -172,31 +191,10 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         );
       }
     }
-
-    return NextResponse.json({ ok: true, sha: saved.sha });
   } catch (error) {
-    if (isConflictError(error)) {
-      const latest = await storage.getTextFile(`wiki/pages/${slug}.md`);
-      return NextResponse.json(
-        {
-          error: "This page changed after you opened it. Reload the latest version before saving.",
-          conflict: true,
-          latest: parsePage(slug, latest.text, latest.sha)
-        },
-        { status: 409 }
-      );
-    }
-    // Git is unreachable or errored — the edit must not be lost. Save it to
-    // the local working copy as dirty; the sync queue retries in the
-    // background and Sync Now flushes on demand.
-    markPageDirty(campaign.id, parsePage(slug, raw, sha), sha);
-    scheduleCampaignSync(campaign);
-    return NextResponse.json({
-      ok: true,
-      syncPending: true,
-      message: `Saved locally — Git sync failed (${error instanceof Error ? error.message : "unknown error"}) and will retry.`
-    });
+    console.error("Page saved but notification delivery failed", error);
   }
+  return NextResponse.json(result);
 }
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string; slug: string }> }) {
@@ -207,6 +205,9 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   if (!canManageCampaign(user.id, campaign.id)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   const storage = getStorageAdapter(campaign, user.githubToken);
   if (!storage) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (campaign.storageBackend === "github" && listDirtySlugs(campaign.id).includes(slug)) {
+    return NextResponse.json({ error: "Sync pending edits before deleting this page." }, { status: 409 });
+  }
   const path = `wiki/pages/${slug}.md`;
   try {
     const file = await storage.getTextFile(path);

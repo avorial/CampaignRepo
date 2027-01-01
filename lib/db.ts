@@ -187,6 +187,9 @@ if (!cacheColumns.some((c) => c.name === "dirty")) {
 if (!cacheColumns.some((c) => c.name === "lastSyncedSha")) {
   try { db.exec("ALTER TABLE campaign_page_cache ADD COLUMN lastSyncedSha TEXT"); } catch { /* already migrated */ }
 }
+if (!cacheColumns.some((c) => c.name === "syncBaseRaw")) {
+  db.exec("ALTER TABLE campaign_page_cache ADD COLUMN syncBaseRaw TEXT");
+}
 if (!cacheColumns.some((c) => c.name === "lastSyncError")) {
   try { db.exec("ALTER TABLE campaign_page_cache ADD COLUMN lastSyncError TEXT"); } catch { /* already migrated */ }
 }

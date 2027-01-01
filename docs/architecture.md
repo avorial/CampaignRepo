@@ -56,18 +56,11 @@ If SQLite has no pages, or far fewer than the repository's index lists, the rout
 
 ## Saving a page
 
-1. Write the file to storage.
-2. Update the working copy, so the next read is right.
-3. Schedule an index rebuild 15 seconds later, so a burst of edits causes one rebuild.
+For GitHub campaigns, the page and character sheet editors save changes to SQLite and queue an upload in the same transaction. The first changed page starts a 15-minute window. More edits join the batch without extending it. Reverting the batch before upload cancels it. A player editing a sheet still needs a live visibility check.
 
-When step 1 fails:
+[Sync](../lib/sync-queue.ts) compares each page with its original GitHub revision. Conflicting versions wait for review in Health. A missing file with a known base stays pending for recovery. Successful uploads schedule a separate index rebuild. Back up SQLite to protect unsynced work.
 
-- **Someone else changed the page:** the save is refused. The page editor gets the latest version back.
-- **Any other failed write:** the edit is kept in SQLite, marked unsynced, and retried. The response says it is waiting to sync.
-
-The [retry](../lib/sync-queue.ts) sends all unsynced pages together, in one commit on GitHub. A page that changed in storage meanwhile is held back as a conflict for a person to settle. Neither version is overwritten. If an unsynced page was deleted on GitHub, the retry creates it again; the [roadmap](../ROADMAP.md) covers this under remote deletions.
-
-Only the [page editor's save](../app/api/campaigns/[id]/pages/[slug]/route.ts) and the [character sheet's save](../app/api/campaigns/[id]/pages/[slug]/sheet/route.ts) use this safety net. Other writers, including MCP, go straight to storage. The sheet's save reads the page from storage first. If that read fails, it returns an error and keeps nothing.
+Local-folder edits write to disk first. New pages, bulk changes and MCP writes still go directly to storage.
 
 ## Background work
 

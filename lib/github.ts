@@ -431,7 +431,8 @@ export async function commitFiles(
   token: string,
   campaign: Pick<Campaign, "owner" | "repo" | "branch">,
   files: CommitFile[],
-  message: string
+  message: string,
+  expectedHead?: string
 ) {
   if (!files.length) return null;
   const repoBase = `/repos/${campaign.owner}/${campaign.repo}`;
@@ -439,6 +440,7 @@ export async function commitFiles(
 
   const ref = await gh<{ object: { sha: string } }>(token, `${repoBase}/git/ref/heads/${branch}`);
   const baseCommitSha = ref.object.sha;
+  if (expectedHead && expectedHead !== baseCommitSha) throw new Error("Branch changed during sync. Retrying against the latest version.");
   const baseCommit = await gh<{ tree: { sha: string } }>(token, `${repoBase}/git/commits/${baseCommitSha}`);
 
   const tree = await mapWithConcurrency(files, 5, async (file) => {

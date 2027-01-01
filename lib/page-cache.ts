@@ -44,7 +44,7 @@ export function readPageCache(campaignId: number): PageCacheSnapshot {
 
 export function removePageFromCache(campaignId: number, slug: string) {
   const db = getDb();
-  db.prepare("DELETE FROM campaign_page_cache WHERE campaignId = ? AND slug = ?").run(campaignId, slug);
+  db.prepare("DELETE FROM campaign_page_cache WHERE campaignId = ? AND slug = ? AND dirty = 0").run(campaignId, slug);
 }
 
 /** How long a remote-head check stays fresh: local reads are served with zero
@@ -99,7 +99,7 @@ export function isRemoteCheckFresh(campaignId: number, windowMs = REMOTE_FRESH_W
  * served until the next full refresh — the scheduled search rebuild does not
  * touch this table.
  */
-export function upsertPageInCache(campaignId: number, page: WikiPage) {
+export function upsertPageInCache(campaignId: number, page: WikiPage, savedToDisk = false) {
   const db = getDb();
   db.prepare(`
     INSERT INTO campaign_page_cache (campaignId, slug, sha, pageJson, updatedAt)
@@ -107,8 +107,10 @@ export function upsertPageInCache(campaignId: number, page: WikiPage) {
     ON CONFLICT(campaignId, slug) DO UPDATE SET
       sha = excluded.sha,
       pageJson = excluded.pageJson,
-      updatedAt = CURRENT_TIMESTAMP
-  `).run(campaignId, page.slug, page.sha || "", JSON.stringify(page));
+      updatedAt = CURRENT_TIMESTAMP,
+      dirty = 0, lastSyncError = NULL
+    WHERE campaign_page_cache.dirty = 0 OR ? = 1
+  `).run(campaignId, page.slug, page.sha || "", JSON.stringify(page), Number(savedToDisk));
 }
 
 type SearchIndexDocument = {
@@ -194,13 +196,13 @@ export async function readManifestPageSnapshot(storage: StorageAdapter): Promise
 async function refresh(storage: StorageAdapter, campaign: Campaign): Promise<PageCacheSnapshot> {
   const db = getDb();
   try {
-    const entries = await storage.listDirectoryTextFiles("wiki/pages");
     const cached = new Map(
       (db.prepare("SELECT slug, sha, pageJson, dirty FROM campaign_page_cache WHERE campaignId = ?").all(campaign.id) as Array<CacheRow & { dirty?: number }>).map(
         (row) => [row.slug, row]
       )
     );
-    const dirtySlugs = new Set([...cached.values()].filter((row) => row.dirty).map((row) => row.slug));
+    // A save can finish while the remote listing is in flight.
+    const entries = await storage.listDirectoryTextFiles("wiki/pages");
     // Guardrail: a repository listing that suddenly shrinks by more than half
     // is far more likely a broken tree, truncated listing, or transient fault
     // than a real mass deletion. Refusing the sweep keeps the cache serving
@@ -237,8 +239,8 @@ async function refresh(storage: StorageAdapter, campaign: Campaign): Promise<Pag
     );
     const replace = db.transaction((nextPages: WikiPage[]) => {
       const slugs = new Set(nextPages.map((page) => page.slug));
-      const deleteRow = db.prepare("DELETE FROM campaign_page_cache WHERE campaignId = ? AND slug = ? AND dirty = 0");
-      for (const slug of cached.keys()) if (!slugs.has(slug)) deleteRow.run(campaign.id, slug);
+      const deleteRow = db.prepare("DELETE FROM campaign_page_cache WHERE campaignId = ? AND slug = ? AND dirty = 0 AND sha = ?");
+      for (const [slug, row] of cached) if (!row.dirty && !slugs.has(slug)) deleteRow.run(campaign.id, slug, row.sha);
       const upsert = db.prepare(`
         INSERT INTO campaign_page_cache (campaignId, slug, sha, pageJson, updatedAt)
         VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
@@ -246,8 +248,12 @@ async function refresh(storage: StorageAdapter, campaign: Campaign): Promise<Pag
           sha = excluded.sha,
           pageJson = excluded.pageJson,
           updatedAt = CURRENT_TIMESTAMP
+        WHERE campaign_page_cache.dirty = 0 AND campaign_page_cache.sha = ?
       `);
-      for (const page of nextPages) upsert.run(campaign.id, page.slug, page.sha || "", JSON.stringify(page));
+      for (const page of nextPages) {
+        const prior = cached.get(page.slug);
+        if (!prior?.dirty) upsert.run(campaign.id, page.slug, page.sha || "", JSON.stringify(page), prior?.sha ?? null);
+      }
       db.prepare(`
         INSERT INTO campaign_page_cache_state (campaignId, refreshedAt, refreshError)
         VALUES (?, CURRENT_TIMESTAMP, NULL)
