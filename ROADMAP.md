@@ -647,25 +647,13 @@ Suggested working order (status-driven):
   Apocalypse, Mage: The Ascension. Each ships a dedicated sheet renderer and a
   real, filled-in demo sample PC (Rilla Windmere, Renner, Lady Elyse Vaelor,
   Nico Alvarez, Ash Redhand, Jax) rather than a design brief.
-- **Tier 1b — `ready-for-polish`, still need a sheet.** Concept, template, and
-  demo kit are ready; each needs a fenced-block renderer (or a well-shaped
-  template sheet), an editor insert button, and a filled demo sample PC. The
-  work list, easiest first:
-
-  | Game | Block | Core mechanics the sheet must carry | Sheet shape | Demo PC to fill |
-  | --- | --- | --- | --- | --- |
-  | Fate Core | `fate-sheet` | Aspects (high concept, trouble, +3), skill pyramid (+4..+1), stunts, stress boxes (physical/mental), consequences (2/4/6) | Simplest of the seven — aspects list + pyramid grid | the Fate demo PC |
-  | Blades in the Dark | `blades-sheet` | Playbook, action dots in 3 attributes (Insight/Prowess/Resolve), stress (9) + trauma, harm tiers, load, special abilities, crew link | Dot grids + tracks, gothic ink styling | the Blades demo PC |
-  | Mothership | `mothership-sheet` | Stats (Str/Spd/Int/Cbt), saves (Sanity/Fear/Body), stress + panic, class, skills tree picks, wounds, loadout | Terminal/retro-computer look fits the theme presets | the Mothership demo PC |
-  | Delta Green | `dg-sheet` | CoC-derived stats ×5, Sanity + breaking point, bonds with scores (the signature mechanic), professional skills %, unnatural exposure | Percentile skill table + bonds panel | the Delta Green demo PC |
-  | Call of Cthulhu | `coc-sheet` | Characteristics (%), HP/MP/Luck/SAN with maximums, occupation + skill %, weapons table, backstory panel | Percentile table layout; shares bones with Delta Green — build these two together | the CoC demo PC |
-  | Alien RPG | `alien-sheet` | Attributes + skills (Year Zero d6 pools), stress dice, health, talents, gear + consumables (air/food/power), signature item, buddy/rival | Year Zero pool math; stress panel prominent | the Alien demo PC |
-  | Cyberpunk RED | `cyberpunk-sheet` | 10 STATs, role + role ability rank, skills (66, show trained), cyberware with humanity cost, HP/wound state, armor SP, weapons | Densest of the seven; needs collapsible skill groups like Traveller's | the Cyberpunk demo PC |
-
-  Per game, the loop that closed Tier 1a: renderer honoring the system's exact
-  vocabulary → editor insert button + template-pack seeding → filled demo PC →
-  regression render test → mark `ready-for-polish` verified. CoC + Delta Green
-  share a percentile core and should land as one pass.
+- **Tier 1b — sheets built, still need an insert button and starter templates.**
+  As of 2026-07-23, Fate Core (`fate-sheet`), Blades in the Dark
+  (`blades-sheet`), Mothership (`mothership-sheet`), Delta Green
+  (`delta-green-sheet`), Call of Cthulhu (`coc-sheet`), Alien RPG
+  (`alien-sheet`), and Cyberpunk RED (`cyberpunk-sheet`) each have a sheet
+  renderer and a filled sheet in their demo. Still open for all seven: an editor
+  insert button, and the sheet in the starter templates.
 - **Tier 2 — popular systems needing reference work:** Pathfinder, Warhammer
   Fantasy Roleplay, Warhammer 40,000 Roleplay, Starfinder, The One Ring,
   Dragonbane, Shadowdark RPG, Mörk Borg, Old-School Essentials, Savage Worlds.

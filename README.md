@@ -11,6 +11,7 @@ Campaign content stays in portable Markdown, YAML, JSON, and media files. The ap
 - **Edit campaign files directly:** [Repository structure](#repository-structure) and [Refresh and repair](#refresh-and-repair).
 - **Connect an AI client:** [AI and MCP](#ai-and-mcp).
 - **Follow development:** [Roadmap](ROADMAP.md) and [future ideas](ROADMAP-IDEAS.md).
+- **Contribute code:** [Contributing](CONTRIBUTING.md) and the [technical docs](docs/README.md).
 
 ## What You Can Do
 
@@ -41,7 +42,7 @@ More views: [page editor](docs/screenshots/editor.png), [GM review queue](docs/s
 
 ## Quick Start
 
-Install the project dependencies and start the development server:
+Install the project dependencies and start the development server. [CONTRIBUTING.md](CONTRIBUTING.md) says which Node version to use.
 
 ```bash
 npm install
@@ -301,7 +302,7 @@ The **Maintenance** menu in campaign settings groups search, synchronization, an
 | Sync now | Flush queued local page edits to Git |
 | Repair structure | Create missing required folders and starter files |
 
-GitHub-backed page editing uses a local working copy with queued synchronization. Some operations still write directly to repository storage. Check sync status and campaign health when work has not reached Git or when a view disagrees with the source files.
+Saving a page or a character sheet is refused if the file changed in storage since you opened it; if the write fails for any other reason, CampaignRepo keeps the edit in its database and retries it in the background. A sheet save reads the file first, and if that read fails it returns an error and nothing is queued. Other writes, such as creating a page or importing, don't use this queue. Check sync status and campaign health when work has not reached Git or when a view disagrees with the source files.
 
 Generated indexes can be rebuilt. Do not replace real campaign content with an index snapshot.
 
