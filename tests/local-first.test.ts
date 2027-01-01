@@ -12,13 +12,13 @@ import { PUT as editSheet } from "@/app/api/campaigns/[id]/pages/[slug]/sheet/ro
 
 const state = vi.hoisted(() => ({
   user: { id: 0, name: "GM" },
-  storage: { isLocal: false, getTextFile: vi.fn(), putFile: vi.fn(), commitFiles: vi.fn(), listRecentCommits: vi.fn() }
+  storage: { isLocal: false, getTextFile: vi.fn(), putFile: vi.fn(), commitFiles: vi.fn(), snapshot: vi.fn(), listDirectoryTextFiles: vi.fn() }
 }));
 vi.mock("@/lib/auth", () => ({ requireUser: async () => state.user }));
 vi.mock("@/lib/storage", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/storage")>(), getStorageAdapter: () => state.storage
 }));
-vi.mock("@/lib/search", () => ({ scheduleSearchIndexRebuild: vi.fn() }));
+vi.mock("@/lib/search", () => ({ scheduleSearchIndexRebuild: vi.fn(), buildIndexUpdate: async () => ({ docs: [], changes: [] }) }));
 vi.mock("@/lib/page-cache", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/page-cache")>(), refreshPageCacheInBackground: vi.fn()
 }));
@@ -29,6 +29,11 @@ const context = () => ({ params: Promise.resolve({ id: String(campaign.id), slug
 const request = (body: unknown) => new Request("http://localhost", { method: "PUT", body: JSON.stringify(body) });
 const save = (content: string, sha = "base") => edit(request({ content, sha, frontmatter: { name: "Hero" } }), context());
 const flush = () => flushCampaignSync(state.storage as unknown as Parameters<typeof flushCampaignSync>[0], campaign);
+const remote = (file: { sha: string; text: string } | null) => {
+  state.storage.listDirectoryTextFiles.mockResolvedValue(file ? [{ name: "Hero.md", path: "wiki/pages/Hero.md", sha: file.sha, text: null }] : []);
+  if (file) state.storage.getTextFile.mockResolvedValue(file);
+  else state.storage.getTextFile.mockRejectedValue(new StorageError("Gone", 404));
+};
 const current = () => readPageCache(campaign.id).pages[0];
 
 beforeEach(() => {
@@ -40,8 +45,8 @@ beforeEach(() => {
   db.prepare("INSERT INTO campaign_memberships (campaignId, userId, role) VALUES (?, ?, 'owner')").run(id, state.user.id);
   campaign = db.prepare("SELECT * FROM campaigns WHERE id = ?").get(id) as Campaign;
   upsertPageInCache(id, parsePage("Hero", raw, "base"));
-  state.storage.listRecentCommits.mockResolvedValue([{ sha: "head" }]);
-  state.storage.getTextFile.mockResolvedValue({ sha: "base", text: raw });
+  state.storage.snapshot.mockImplementation(async () => ({ head: "head", files: state.storage }));
+  remote({ sha: "base", text: raw });
   state.storage.commitFiles.mockResolvedValue({ commit: "done", files: 1 });
 });
 afterEach(() => { vi.useRealTimers(); });
@@ -58,13 +63,13 @@ describe("GitHub editor saves", () => {
     expect(state.storage.commitFiles).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(14 * 60_000);
     expect((await save("Second", result.sha)).status).toBe(200);
-    expect(state.storage.listRecentCommits).not.toHaveBeenCalled();
+    expect(state.storage.snapshot).not.toHaveBeenCalled();
     expect(listDirtyPages(campaign.id)[0].baseSha).toBe("base");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(state.storage.commitFiles).toHaveBeenCalledWith([{ path: "wiki/pages/Hero.md", content: current().raw }], expect.any(String), "head");
     expect(listDirtyPages(campaign.id)).toEqual([]);
     await vi.advanceTimersByTimeAsync(3_600_000);
-    expect(state.storage.listRecentCommits).toHaveBeenCalledTimes(1);
+    expect(state.storage.snapshot).toHaveBeenCalledTimes(1);
     expect(state.storage.commitFiles).toHaveBeenCalledTimes(1);
   });
 
@@ -79,7 +84,7 @@ describe("GitHub editor saves", () => {
     expect(listCampaignPendingJobs(campaign.id)).toEqual([]);
     expect((await flush()).committed).toBe(0);
     await vi.advanceTimersByTimeAsync(3_600_000);
-    expect(state.storage.listRecentCommits).not.toHaveBeenCalled();
+    expect(state.storage.snapshot).not.toHaveBeenCalled();
     expect(state.storage.getTextFile).not.toHaveBeenCalled();
     await save("Next");
     await vi.advanceTimersByTimeAsync(900_000);
@@ -88,7 +93,7 @@ describe("GitHub editor saves", () => {
 
   it("does not commit again if GitHub already has the edit", async () => {
     await save("Already uploaded");
-    state.storage.getTextFile.mockResolvedValue({ sha: current().sha, text: current().raw });
+    remote({ sha: current().sha!, text: current().raw });
     expect((await flush()).committed).toBe(0);
     expect(listDirtyPages(campaign.id)).toEqual([]);
     expect(listCampaignPendingJobs(campaign.id)).toEqual([]);
@@ -101,7 +106,7 @@ describe("GitHub editor saves", () => {
     expect((await flush()).committed).toBe(1);
     expect(listCampaignPendingJobs(campaign.id)).toEqual([]);
     await vi.advanceTimersByTimeAsync(900_000);
-    expect(state.storage.listRecentCommits).toHaveBeenCalledOnce();
+    expect(state.storage.snapshot).toHaveBeenCalledOnce();
   });
 
   it("keeps a newer edit pending during an older upload and rebases it", async () => {
@@ -114,18 +119,19 @@ describe("GitHub editor saves", () => {
     upsertPageInCache(campaign.id, parsePage("Hero", raw, "old"));
     expect(current().content).toContain("Second");
     expect(listDirtyPages(campaign.id)[0].baseSha).toBe(first.sha);
-    state.storage.getTextFile.mockResolvedValue({ sha: first.sha, text: "First" });
+    remote({ sha: first.sha, text: "First" });
     expect((await flush()).committed).toBe(1);
     expect(listDirtyPages(campaign.id)).toEqual([]);
   });
 
   it("keeps the latest draft through an outage, missing file and remote conflict", async () => {
     await save("Local");
-    state.storage.listRecentCommits.mockRejectedValueOnce(new Error("offline"));
+    state.storage.snapshot.mockRejectedValueOnce(new Error("offline"));
     expect((await flush()).error).toBe("offline");
-    state.storage.getTextFile.mockRejectedValueOnce(new StorageError("Gone", 404));
-    expect((await flush()).error).toContain("missing");
-    state.storage.getTextFile.mockResolvedValue({ sha: "changed", text: "Remote" });
+    remote(null);
+    expect(await flush()).toMatchObject({ ok: false, conflicts: ["Hero"] });
+    expect(listPageConflicts(campaign.id)[0]).toMatchObject({ remoteSha: "", remoteText: "" });
+    remote({ sha: "changed", text: "Remote" });
     expect((await flush()).conflicts).toEqual(["Hero"]);
     expect(listPageConflicts(campaign.id)[0].localRaw).toContain("Local");
     expect(state.storage.commitFiles).not.toHaveBeenCalled();

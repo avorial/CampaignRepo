@@ -1,5 +1,6 @@
 import YAML from "yaml";
 import { getStorageAdapter } from "@/lib/storage";
+import { readDirectoryTexts } from "@/lib/directory-text";
 import { slugify } from "@/lib/slug";
 import type { Campaign } from "@/lib/types";
 
@@ -75,9 +76,9 @@ export function serializeQuest(frontmatter: QuestFrontmatter, description: strin
 
 export async function listQuests(campaign: Campaign, userToken?: string | null): Promise<Quest[]> {
   const storage = adapterFor(campaign, userToken);
-  const files = await storage.listDirectoryTextFiles(questsDir);
+  const files = await readDirectoryTexts(storage, questsDir);
   return files
-    .map((f) => parseQuest(f.name.replace(/\.md$/, ""), f.text ?? "", f.sha))
+    .map((f) => parseQuest(f.name.replace(/\.md$/, ""), f.text, f.sha))
     .sort((a, b) => a.frontmatter.title.localeCompare(b.frontmatter.title));
 }
 

@@ -1,17 +1,17 @@
 import type { Campaign } from "@/lib/types";
-import type { StorageAdapter, StorageCommit, StorageDirEntry, StorageTextEntry } from "@/lib/storage";
+import { StorageError, type StorageAdapter, type StorageCommit, type StorageDirEntry, type StorageSnapshot, type StorageTextEntry } from "@/lib/storage";
 import {
   getContent, getTextFile, getRawFile, putFile, putBase64File, deleteFile,
   listDirectory, listDirectoryTextFiles, commitFiles, ensureFile,
   listFileCommits, listRecentCommits, initializeRepo,
-  clearRepositoryTreeCache,
-  type CommitFile
+  clearRepositoryTreeCache, directoryEntries, directoryTextEntries, getRepositoryTree,
+  type CommitFile, type GitTreeEntry
 } from "@/lib/github";
 
 export class GitHubAdapter implements StorageAdapter {
   readonly isLocal = false;
 
-  constructor(private readonly token: string, private readonly campaign: Campaign) {}
+  constructor(protected readonly token: string, protected readonly campaign: Campaign) {}
 
   async getContent(filePath: string) {
     return getContent(this.token, this.campaign, filePath);
@@ -85,5 +85,24 @@ export class GitHubAdapter implements StorageAdapter {
 
   async initializeRepo(campaign: Campaign): Promise<void> {
     await initializeRepo(this.token, campaign);
+  }
+
+  async snapshot(): Promise<StorageSnapshot> {
+    const { head, entries } = await getRepositoryTree(this.token, this.campaign);
+    return { head, files: new PinnedGitHubAdapter(this.token, this.campaign, head, entries) };
+  }
+}
+
+/** Reads one commit. The listing is already in memory, so only file text costs a request. */
+class PinnedGitHubAdapter extends GitHubAdapter {
+  constructor(token: string, campaign: Campaign, private readonly head: string, private readonly entries: GitTreeEntry[]) {
+    super(token, campaign);
+  }
+
+  async listDirectory(dir: string) { return directoryEntries(this.entries, dir); }
+  async listDirectoryTextFiles(dir: string, extension = ".md"): Promise<StorageTextEntry[]> { return directoryTextEntries(this.entries, dir, extension); }
+  async getTextFile(filePath: string) {
+    if (!this.entries.some(entry => entry.path === filePath && entry.type === "blob")) throw new StorageError(`Not found: ${filePath}`, 404);
+    return getTextFile(this.token, { ...this.campaign, branch: this.head }, filePath);
   }
 }

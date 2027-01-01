@@ -1,0 +1,12 @@
+.review { grid-column: 1 / -1; min-width: 0; display: grid; gap: 12px; justify-items: start; }
+.review p { margin: 0; }
+.scroll { width: 100%; max-height: 420px; overflow: auto; border: 1px solid var(--border-soft); border-radius: var(--radius-md); }
+.diff { width: 100%; min-width: 560px; border-collapse: collapse; table-layout: fixed; font-family: var(--font-mono); font-size: 12px; }
+.diff th { position: sticky; top: 0; background: var(--bg-elevated); border-bottom: 1px solid var(--border-soft); padding: 8px 10px; text-align: left; }
+.diff td { padding: 2px 10px; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; border: 0; }
+.diff td + td, .diff th + th { border-left: 1px solid var(--border-soft); }
+.changed td { background: var(--wash-gold); }
+.changed .absent { background: transparent; }
+.skipped td { color: var(--text-secondary); text-align: center; padding: 6px; }
+.text { width: 100%; max-height: 420px; overflow: auto; margin: 0; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12px; border: 1px solid var(--border-soft); border-radius: var(--radius-md); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }

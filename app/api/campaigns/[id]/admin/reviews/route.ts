@@ -2,7 +2,9 @@
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import { canManageCampaign, getCampaign } from "@/lib/db";
-import { getStorageAdapter } from "@/lib/storage";
+import { getStorageAdapter, isConflictError, isNotFoundError } from "@/lib/storage";
+import { editPage, editPages } from "@/lib/page-edits";
+import type { WikiPage } from "@/lib/types";
 import { parsePage, serializePage } from "@/lib/markdown";
 import { listReviewPages } from "@/lib/reviews";
 import { scheduleSearchIndexRebuild } from "@/lib/search";
@@ -38,6 +40,21 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
   const input = decisionSchema.parse(await req.json());
   const verb = input.decision === "approved" ? "approve" : "reject";
+
+  const decide = (page: WikiPage) => ({ frontmatter: { ...page.frontmatter, approvalStatus: input.decision, lastEditedBy: `${user.name} via GM review` }, content: page.content });
+  if (campaign.storageBackend === "github" && (input.all || input.slug)) {
+    try {
+      const result = input.all
+        ? await editPages(storage, campaign, (page) => page.frontmatter.approvalStatus === "approved" ? null : decide(page))
+        : await editPage(storage, campaign, input.slug!, decide, `CampaignRepo: ${verb} ${input.slug}`);
+      const updated = "updated" in result ? result.updated.length : 1;
+      const conflicts = "conflicts" in result ? result.conflicts : [];
+      return NextResponse.json({ ok: true, updated, conflicts, syncPending: result.syncPending, reviews: await listReviewPages(storage, campaign) });
+    } catch (error) {
+      const status = isNotFoundError(error) ? 404 : isConflictError(error) ? 409 : 503;
+      return NextResponse.json({ error: error instanceof Error ? error.message : "Could not save the review." }, { status });
+    }
+  }
 
   let updated = 0;
   if (input.all) {

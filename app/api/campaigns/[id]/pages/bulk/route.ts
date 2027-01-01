@@ -5,6 +5,9 @@ import { canManageCampaign, deleteSearchDocument, getCampaign } from "@/lib/db";
 import { getStorageAdapter } from "@/lib/storage";
 import { parsePage, serializePage } from "@/lib/markdown";
 import { slugify } from "@/lib/slug";
+import { editPages } from "@/lib/page-edits";
+import { listDirtySlugs } from "@/lib/sync-queue";
+import type { WikiPage, WikiPageFrontmatter } from "@/lib/types";
 import { removePageFromCache, upsertPageInCache } from "@/lib/page-cache";
 import { rebuildSearchIndex } from "@/lib/search";
 import {
@@ -34,6 +37,33 @@ const schema = z.object({
   { message: "Provide at least one field to change." }
 );
 
+/** Find a page by slug, name or alias, in that order of preference. */
+function findPageSlug(pages: WikiPage[], wanted: string) {
+  const keys = [wanted.toLowerCase(), slugify(wanted)].filter(Boolean);
+  const matches = (value: string) => keys.includes(value.toLowerCase()) || keys.includes(slugify(value));
+  return (pages.find((page) => matches(page.slug))
+    || pages.find((page) => matches(page.frontmatter.name))
+    || pages.find((page) => (page.frontmatter.aliases || []).some((alias) => matches(String(alias)))))?.slug;
+}
+
+function changedFrontmatter(frontmatter: WikiPageFrontmatter, input: z.infer<typeof schema>, editor: string, parentSlug?: string): WikiPageFrontmatter {
+  const fm = { ...frontmatter, lastEditedBy: `${editor} via bulk edit` };
+  if (input.set?.category) { fm.category = input.set.category; fm.type = input.set.category; }
+  if (input.set?.visibility) { fm.visibility = input.set.visibility; fm.knownToPlayers = input.set.visibility === "players"; }
+  if (input.set?.approvalStatus) fm.approvalStatus = input.set.approvalStatus;
+  if (input.set?.parent !== undefined) {
+    if (input.set.parent === "") delete fm.parent;
+    else fm.parent = parentSlug || input.set.parent.trim();
+  }
+  if (input.addTags?.length || input.removeTags?.length) {
+    const tags = new Set(fm.tags || []);
+    for (const tag of input.addTags ?? []) tags.add(tag);
+    for (const tag of input.removeTags ?? []) tags.delete(tag);
+    fm.tags = [...tags].sort();
+  }
+  return fm;
+}
+
 const deleteSchema = z.object({
   slugs: z.array(z.string().min(1)).min(1)
 });
@@ -50,6 +80,19 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
   const input = schema.parse(await req.json());
   const wanted = new Set(input.slugs);
+
+  if (campaign.storageBackend === "github") {
+    try {
+      const result = await editPages(storage, campaign, (page, all) => {
+        if (!wanted.has(page.slug)) return null;
+        const parent = input.set?.parent?.trim();
+        return { frontmatter: changedFrontmatter(page.frontmatter, input, user.name, parent && findPageSlug(all, parent)), content: page.content };
+      });
+      return NextResponse.json({ ok: true, updated: result.updated.length, conflicts: result.conflicts, syncPending: result.syncPending });
+    } catch (error) {
+      return NextResponse.json({ error: error instanceof Error ? error.message : "Could not load the pages." }, { status: 503 });
+    }
+  }
 
   const files = await storage.listDirectoryTextFiles("wiki/pages");
   const fullFileCache = new Map<string, { text: string; sha: string }>();
@@ -104,24 +147,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const page = parsePage(slug, fullFile.text, fullFile.sha);
     rememberParent(page.frontmatter.name.toLowerCase(), slug);
     rememberParent(slugify(page.frontmatter.name), slug);
-    const fm = { ...page.frontmatter, lastEditedBy: `${user.name} via bulk edit` };
-    if (input.set?.category) { fm.category = input.set.category; fm.type = input.set.category; }
-    if (input.set?.visibility) { fm.visibility = input.set.visibility; fm.knownToPlayers = input.set.visibility === "players"; }
-    if (input.set?.approvalStatus) fm.approvalStatus = input.set.approvalStatus;
-    if (input.set?.parent !== undefined) {
-      if (input.set.parent === "") delete fm.parent;
-      else {
-        const requestedParent = input.set.parent.trim();
-        const resolvedParent = findParent(requestedParent.toLowerCase()) || findParent(slugify(requestedParent));
-        fm.parent = resolvedParent || requestedParent;
-      }
-    }
-    if (input.addTags?.length || input.removeTags?.length) {
-      const existing = new Set(fm.tags || []);
-      for (const tag of input.addTags ?? []) existing.add(tag);
-      for (const tag of input.removeTags ?? []) existing.delete(tag);
-      fm.tags = [...existing].sort();
-    }
+    const parent = input.set?.parent?.trim();
+    const fm = changedFrontmatter(page.frontmatter, input, user.name, parent && (findParent(parent.toLowerCase()) || findParent(slugify(parent))));
     const path = `wiki/pages/${slug}.md`;
     const content = serializePage(fm, page.content);
     updates.push({ path, content });
@@ -173,6 +200,10 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
 
   const input = deleteSchema.parse(await req.json());
   const wanted = new Set(input.slugs);
+  const pending = campaign.storageBackend === "github" ? listDirtySlugs(campaign.id).filter((slug) => wanted.has(slug)) : [];
+  if (pending.length) {
+    return NextResponse.json({ error: `Sync pending edits before deleting: ${pending.join(", ")}.`, pending }, { status: 409 });
+  }
   const files = await storage.listDirectoryTextFiles("wiki/pages");
   const deletes = files
     .map((file) => file.name.replace(/\.md$/, ""))

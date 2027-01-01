@@ -317,11 +317,14 @@ The **Maintenance** menu in campaign settings groups search, synchronization, an
 | --- | --- |
 | Edit an existing GitHub page or character sheet | The server saves to SQLite immediately. The first change starts a 15-minute upload window for that campaign. |
 | Save again before upload | Changes join the batch without resetting the timer. Reverting every edit before upload cancels the batch. |
-| Choose **Sync now** | Upload pending changes early. An empty page queue makes no GitHub requests. Index updates run separately. |
+| Choose **Sync now** | Upload pending changes early. An empty page queue makes no GitHub requests. Pages and their indexes go up in one commit. |
 | Edit a local-folder campaign | CampaignRepo writes directly to disk. |
-| Create a page, import, bulk edit or write through MCP | These operations go directly to storage. |
+| Review, bulk edit, change relationships or update a page through MCP | On GitHub campaigns these join the same queue and build on any edit still waiting. |
+| Create, import or delete pages, upload media, or change settings | These go directly to storage. A page with a waiting edit can't be deleted until it is synchronized. |
 
-**Saved locally** means the server has your edit. Until synchronization finishes, GitHub may still have the previous version. Check **Health** for pending work, errors and conflicts. If a previously synced file is missing, restore it on GitHub before retrying.
+**Saved locally** means the server has your edit. Until synchronization finishes, GitHub may still have the previous version. Check **Health** for pending work, errors and conflicts.
+
+If a page changed both here and on GitHub, neither version is overwritten. Health shows them side by side, then lets a GM keep their edit or use GitHub's version. If the file was deleted on GitHub, the GM can restore it or accept the deletion. If GitHub changes again in the meantime, Health shows the new version and asks again. Players don't see a page in conflict unless both versions allow it.
 
 A GM can edit a cached sheet during a GitHub outage. Player sheet edits require a live permission check. Keep a separate backup of the server database to protect unsynced edits.
 
@@ -330,8 +333,9 @@ Generated indexes can be rebuilt. Do not replace real campaign content with an i
 Background sync and index rebuild jobs stay queued until completion. Failures
 retry after five minutes with backoff capped at one hour; Health shows queued
 work and the last error. Conflicts require review instead of repeated retries.
-After a restart, page-list requests recover overdue work; there is no separate
-always-running queue worker or cross-process execution lease.
+Waiting work resumes when the server starts, and a check every minute picks up
+anything left behind. When a GitHub credential reaches its hourly limit,
+CampaignRepo stops asking until the limit resets.
 
 ## Imports and Backups
 

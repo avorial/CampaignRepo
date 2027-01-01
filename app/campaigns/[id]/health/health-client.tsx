@@ -2,6 +2,7 @@
 
 import { useRepoRefresh } from "@/app/components/use-repo-refresh";
 import MaintenanceMenu from "@/app/components/maintenance-menu";
+import ConflictReview from "./conflict-review";
 
 import { useEffect, useState } from "react";
 import type { Campaign } from "@/lib/types";
@@ -15,7 +16,7 @@ type Generated = {
   cacheRefreshedAt: string | null;
   cacheRefreshError: string | null;
   dirtyPages?: number;
-  gitHubRateLimit?: { limit: string | null; remaining: string | null; reset: string | null; observedAt: string } | null;
+  gitHubRateLimit?: { limit: string | null; remaining: string | null; reset: string | null; observedAt: string; retries: number; blockedUntil: number | null } | null;
 };
 type Health = { pageCount: number; mediaCount?: number; findings: Finding[]; counts: Record<string, number>; generated?: Generated };
 type RepairReport = {
@@ -27,8 +28,9 @@ type RepairReport = {
 
 // Display order + friendly labels for each finding type.
 const GROUPS: { type: string; label: string }[] = [
+  { type: "source-unavailable", label: "Storage unavailable" },
   { type: "player-secret-risk", label: "Player-facing private references" },
-  { type: "page-conflict", label: "Page conflicts (local vs remote)" },
+  { type: "page-conflict", label: "Page conflicts" },
   { type: "unsynced-local-edits", label: "Unsynced local edits" },
   { type: "pending-background-job", label: "Queued background work" },
   { type: "empty-cache-body", label: "Cached pages missing their body" },
@@ -104,17 +106,6 @@ export default function HealthClient({ campaign }: { campaign: Campaign }) {
     await load();
   }
 
-  async function resolveConflict(slug: string, resolution: "local" | "remote") {
-    setMessage(`Resolving ${slug} (${resolution === "local" ? "keep local" : "take remote"})…`);
-    const res = await fetch(`/api/campaigns/${campaign.id}/sync`, {
-      method: "PATCH",
-      body: JSON.stringify({ slug, resolution })
-    });
-    const result = await res.json().catch(() => null);
-    setMessage(result?.ok ? `Resolved ${slug}.` : result?.error || "Could not resolve conflict.");
-    await load();
-  }
-
   async function bulkRepair(slugs: string[], set: Record<string, string>, label: string) {
     setRepairing((prev) => new Set([...prev, ...slugs]));
     setMessage(`${label}…`);
@@ -127,7 +118,7 @@ export default function HealthClient({ campaign }: { campaign: Campaign }) {
       const out = await res.json();
       setMessage(`Fixed ${out.updated} pages. Re-scanning…`);
       await load();
-      setMessage("");
+      setMessage(out.conflicts?.length ? `Skipped ${out.conflicts.length} page${out.conflicts.length === 1 ? "" : "s"} with a sync conflict. Resolve those first.` : "");
     } else {
       setMessage((await res.json().catch(() => ({})))?.error || "Repair failed.");
     }
@@ -159,7 +150,7 @@ export default function HealthClient({ campaign }: { campaign: Campaign }) {
           {data.generated.cacheRefreshedAt ? ` (refreshed ${data.generated.cacheRefreshedAt})` : ""}
           {typeof data.generated.dirtyPages === "number" && data.generated.dirtyPages > 0 ? ` · ${data.generated.dirtyPages} unsynced` : ""}
           {data.generated.gitHubRateLimit?.remaining != null
-            ? ` · GitHub API ${data.generated.gitHubRateLimit.remaining}/${data.generated.gitHubRateLimit.limit}${data.generated.gitHubRateLimit.reset ? ` (resets ${new Date(Number(data.generated.gitHubRateLimit.reset) * 1000).toLocaleTimeString()})` : ""}`
+            ? ` · GitHub API ${data.generated.gitHubRateLimit.remaining}/${data.generated.gitHubRateLimit.limit}${data.generated.gitHubRateLimit.reset ? ` (resets ${new Date(Number(data.generated.gitHubRateLimit.reset) * 1000).toLocaleTimeString()})` : ""}${data.generated.gitHubRateLimit.retries ? ` · ${data.generated.gitHubRateLimit.retries} retries` : ""}${data.generated.gitHubRateLimit.blockedUntil ? " · paused until the limit resets" : ""}`
             : ""}
         </p>
       )}
@@ -209,14 +200,6 @@ export default function HealthClient({ campaign }: { campaign: Campaign }) {
                     <p>{f.detail}</p>
                   </div>
                   <div style={{ display: "flex", gap: "6px", alignItems: "center", flexShrink: 0 }}>
-                    {group.type === "page-conflict" && f.slug && (
-                      <>
-                        <button type="button" className="secondary" style={{ fontSize: "11px", padding: "2px 8px" }}
-                          onClick={() => resolveConflict(f.slug!, "local")}>Keep local</button>
-                        <button type="button" className="secondary" style={{ fontSize: "11px", padding: "2px 8px" }}
-                          onClick={() => resolveConflict(f.slug!, "remote")}>Take remote</button>
-                      </>
-                    )}
                     {(group.type === "invalid-parent" || group.type === "parent-mismatch") && f.slug && (
                       <button type="button" className="secondary"
                         style={{ fontSize: "11px", padding: "2px 8px" }}
@@ -227,6 +210,9 @@ export default function HealthClient({ campaign }: { campaign: Campaign }) {
                     )}
                     <span className={`health-badge sev-${f.severity}`}>{f.severity}</span>
                   </div>
+                  {group.type === "page-conflict" && f.slug && (
+                    <ConflictReview campaignId={campaign.id} slug={f.slug} onResolved={async (text) => { await load(); setMessage(text); }} />
+                  )}
                 </article>
               ))}
             </div>

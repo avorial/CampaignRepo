@@ -5,6 +5,7 @@ import { canManageCampaign, getCampaign, getMemberGroups } from "@/lib/db";
 import { getStorageAdapter, isConflictError } from "@/lib/storage";
 import { parsePage, serializePage } from "@/lib/markdown";
 import { playerView } from "@/lib/player-view";
+import { withWorkingPages } from "@/lib/working-pages";
 import { defaultFrontmatter, starterBody } from "@/lib/templates";
 import { slugify } from "@/lib/slug";
 import { scheduleSearchIndexRebuild } from "@/lib/search";
@@ -117,12 +118,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     snapshot = cached;
   }
   if (includeBodies && !waitForRefresh) refreshPageCacheInBackground(storage, campaign);
-  const pending = campaign.storageBackend === "github" ? new Set(listDirtySlugs(campaign.id)) : new Set<string>();
-  const pages = pending.size
-    ? [...snapshot.pages.filter(page => !pending.has(page.slug)), ...readPageCache(campaign.id).pages.filter(page => pending.has(page.slug))]
-    : snapshot.pages;
   const mode = url.searchParams.get("mode");
   const isPlayerMode = campaign.role === "player" || mode === "player";
+  const pages = withWorkingPages(campaign.id, snapshot.pages, isPlayerMode ? "player" : "gm");
   const visiblePages = isPlayerMode
     ? (() => {
         const groups = getMemberGroups(campaign.id, user.id);

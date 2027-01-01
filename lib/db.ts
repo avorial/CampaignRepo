@@ -190,6 +190,11 @@ if (!cacheColumns.some((c) => c.name === "lastSyncedSha")) {
 if (!cacheColumns.some((c) => c.name === "syncBaseRaw")) {
   db.exec("ALTER TABLE campaign_page_cache ADD COLUMN syncBaseRaw TEXT");
 }
+// The version last sent to GitHub. It stays set until GitHub confirms, so an
+// upload whose reply was lost is recognised as ours and not as a conflict.
+if (!cacheColumns.some((c) => c.name === "uploadSha")) {
+  try { db.exec("ALTER TABLE campaign_page_cache ADD COLUMN uploadSha TEXT"); } catch { /* already migrated */ }
+}
 if (!cacheColumns.some((c) => c.name === "lastSyncError")) {
   try { db.exec("ALTER TABLE campaign_page_cache ADD COLUMN lastSyncError TEXT"); } catch { /* already migrated */ }
 }
@@ -203,6 +208,11 @@ CREATE TABLE IF NOT EXISTS pending_jobs (
   attempts INTEGER NOT NULL DEFAULT 0,
   lastError TEXT,
   PRIMARY KEY (campaignId, kind)
+);
+CREATE TABLE IF NOT EXISTS work_leases (
+  name TEXT PRIMARY KEY,
+  owner TEXT NOT NULL,
+  expiresAt INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS page_conflicts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -854,6 +864,8 @@ export function removeCampaign(userId: number, campaignId: number) {
     db.prepare("DELETE FROM campaign_page_cache WHERE campaignId = ?").run(campaignId);
     db.prepare("DELETE FROM campaign_page_cache_state WHERE campaignId = ?").run(campaignId);
     db.prepare("DELETE FROM search_index WHERE campaignId = ?").run(campaignId);
+    db.prepare("DELETE FROM pending_jobs WHERE campaignId = ?").run(campaignId);
+    db.prepare("DELETE FROM page_conflicts WHERE campaignId = ?").run(campaignId);
     db.prepare("DELETE FROM campaign_memberships WHERE campaignId = ?").run(campaignId);
     db.prepare("DELETE FROM imports WHERE campaignId = ?").run(campaignId);
     db.prepare("DELETE FROM campaign_invites WHERE campaignId = ?").run(campaignId);
@@ -978,38 +990,46 @@ export function acceptCampaignInvite(userId: number, token: string) {
   return invite;
 }
 
-export function upsertSearchDocuments(campaignId: number, docs: SearchDocument[]) {
-  const deleteStmt = db.prepare("DELETE FROM search_index WHERE campaignId = ?");
-  const insertStmt = db.prepare(`
+function insertSearchDocument(doc: SearchDocument) {
+  db.prepare(`
     INSERT INTO search_index (
       id, campaignId, campaignName, slug, title, category, summary, tags, aliases,
       visibility, approvalStatus, text, playerText, links, backlinks, keyLinks
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const tx = db.transaction(() => {
-    deleteStmt.run(campaignId);
-    for (const doc of docs) {
-      insertStmt.run(
-        doc.id,
-        doc.campaignId,
-        doc.campaignName,
-        doc.slug,
-        doc.title,
-        doc.category,
-        doc.summary,
-        doc.tags.join(" "),
-        doc.aliases.join(" "),
-        doc.visibility,
-        doc.approvalStatus,
-        doc.text,
-        doc.playerText,
-        doc.links.join(" "),
-        doc.backlinks.join(" "),
-        doc.keyLinks.join(" ")
-      );
-    }
-  });
-  tx();
+  `).run(
+    doc.id,
+    doc.campaignId,
+    doc.campaignName,
+    doc.slug,
+    doc.title,
+    doc.category,
+    doc.summary,
+    doc.tags.join(" "),
+    doc.aliases.join(" "),
+    doc.visibility,
+    doc.approvalStatus,
+    doc.text,
+    doc.playerText,
+    doc.links.join(" "),
+    doc.backlinks.join(" "),
+    doc.keyLinks.join(" ")
+  );
+}
+
+export function upsertSearchDocuments(campaignId: number, docs: SearchDocument[]) {
+  db.transaction(() => {
+    db.prepare("DELETE FROM search_index WHERE campaignId = ?").run(campaignId);
+    for (const doc of docs) insertSearchDocument(doc);
+  })();
+}
+
+/** Replace one page in live search, so a save is findable before the next rebuild. */
+export function upsertSearchDocument(doc: SearchDocument) {
+  db.transaction(() => {
+    const row = db.prepare("SELECT backlinks FROM search_index WHERE campaignId = ? AND slug = ?").get(doc.campaignId, doc.slug) as { backlinks: string } | undefined;
+    deleteSearchDocument(doc.campaignId, doc.slug);
+    insertSearchDocument({ ...doc, backlinks: row?.backlinks ? row.backlinks.split(" ") : doc.backlinks });
+  })();
 }
 
 export function deleteSearchDocument(campaignId: number, slug: string) {
@@ -1156,7 +1176,9 @@ export function searchDocs(userId: number, query: string, campaignId?: number, m
           AND (CASE WHEN json_valid(cached.pageJson)
             THEN json_extract(cached.pageJson, '$.frontmatter.visibility') = 'players'
               AND json_extract(cached.pageJson, '$.frontmatter.approvalStatus') = 'approved'
-            ELSE 0 END) IS NOT 1)` : ""}
+            ELSE 0 END) IS NOT 1)
+        AND NOT EXISTS (SELECT 1 FROM page_conflicts conflict
+          WHERE conflict.campaignId = search_index.campaignId AND conflict.slug = search_index.slug)` : ""}
       ${match} ORDER BY rank LIMIT 50`).all(...ids, ...(query.trim() ? columns.map(() => query.trim()) : [])) as any[];
     rows.push(...matches.map(({ currentPageJson, ...row }) => {
       if (!player) return row;

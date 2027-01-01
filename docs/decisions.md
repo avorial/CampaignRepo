@@ -4,6 +4,12 @@ Why CampaignRepo is the way it is. These were recovered from the code, the roadm
 
 Add an entry when a choice would surprise someone, or when undoing it would be costly. Put the newest first. If a decision changes, mark the old one as replaced and leave it in place.
 
+## 15. Pages and indexes go up in one commit, and every edit uses the queue
+
+**1 January 2027.** Indexes used to follow in a second commit, and each page was checked with its own requests. A batch now takes about six requests whatever its size, and a crash can't leave the indexes behind. Reviews, relationships, bulk edits and MCP updates used to write directly and conflicted with edits still waiting. See [sync-queue.ts](../lib/sync-queue.ts) and [page-edits.ts](../lib/page-edits.ts).
+
+**Cost:** those changes reach GitHub up to 15 minutes later than before, unless you press Sync now.
+
 ## 14. The Foundry module reuses the app's renderer
 
 **28 December 2026, dee3aca.** Pages and stat sheets then look the same in Foundry as on the website. See [renderer-entry.ts](../foundry/src/renderer-entry.ts).
@@ -24,17 +30,17 @@ Add an entry when a choice would surprise someone, or when undoing it would be c
 
 **16 July 2026, 0eda652; retries 14 October 2026, 83f5816.** A restart used to drop scheduled index rebuilds and sync retries without a word. Now they are saved until they succeed. Doing without a worker process avoids running a second service (this reason is a guess). See [jobs.ts](../lib/jobs.ts).
 
-**Cost:** after a restart, overdue work waits for the next page-list request, and the app assumes one running process.
+**Updated 1 January 2027:** work resumes when the server starts, and leases in SQLite stop two processes from doing the same job.
 
 ## 10. Conflicts are shown, never merged silently
 
-**14 July 2026, 09201f4.** When a queued save finds that the page also changed in storage, neither copy is overwritten. The Health page offers "Keep local" or "Take remote". A missing GitHub file with a known base now stays pending for recovery. See [sync-queue.ts](../lib/sync-queue.ts).
+**14 July 2026, 09201f4.** When a queued save finds that the page also changed in storage, neither copy is overwritten. The Health page shows both versions, then offers to keep the edit or use GitHub's version. For a file deleted on GitHub, it offers to restore it or accept the deletion. See [sync-queue.ts](../lib/sync-queue.ts).
 
-**Cost:** the choice is for the whole page. A true merge needs the original text, which the app doesn't store.
+**Cost:** the choice is for the whole page. The original text of a waiting edit is kept in `syncBaseRaw`, so a true merge is possible later.
 
 ## 9. A failed save is kept and retried
 
-**14 July 2026, 09201f4.** The original fallback preserved edits after a failed write. GitHub editor saves now use SQLite first and batch uploads after 15 minutes. Player sheet saves still check live permissions. Creation, bulk edits and MCP writes remain direct. See [sync-queue.ts](../lib/sync-queue.ts).
+**14 July 2026, 09201f4.** The original fallback preserved edits after a failed write. GitHub editor saves now use SQLite first and batch uploads after 15 minutes. Player sheet saves still check live permissions. Entry 15 moved the remaining edits into the queue. Creating pages remains direct. See [sync-queue.ts](../lib/sync-queue.ts).
 
 ## 8. Page lists are served locally, and GitHub is checked every five minutes
 

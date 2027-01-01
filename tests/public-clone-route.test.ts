@@ -43,7 +43,7 @@ vi.mock("@/lib/github", () => ({
 }));
 
 vi.mock("@/lib/public-site", () => ({
-  loadPublicPages: vi.fn(async () => []),
+  loadPublicPagesWithText: vi.fn(async () => []),
   loadCampaignTheme: vi.fn(async () => ({ preset: "classic" })),
   saveCampaignTheme: mocks.saveCampaignTheme
 }));

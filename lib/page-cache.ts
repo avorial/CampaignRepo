@@ -3,6 +3,7 @@ import { getDb } from "@/lib/db";
 import type { StorageAdapter } from "@/lib/storage";
 import { normalizeFrontmatter, parsePage } from "@/lib/markdown";
 import { readRepositoryManifestSnapshot } from "@/lib/repository-manifest";
+import { mapWithConcurrency } from "@/lib/concurrency";
 
 type CacheRow = {
   slug: string;
@@ -40,6 +41,28 @@ export function readPageCache(campaignId: number): PageCacheSnapshot {
     refreshError: state?.refreshError || null,
     source: "cache"
   };
+}
+
+/**
+ * The pages as the repository holds them, with `uploading` laid on top.
+ * A pending page counts as its last synced version, and not at all when its
+ * file is missing from the repository.
+ */
+export function readRepositoryPages(campaignId: number, inRepository: Set<string>, uploading: Map<string, WikiPage>): WikiPage[] {
+  const pending = new Map((getDb().prepare(`
+    SELECT cached.slug, COALESCE(NULLIF(conflict.remoteText, ''), cached.syncBaseRaw) AS raw, cached.lastSyncedSha AS sha
+    FROM campaign_page_cache cached
+    LEFT JOIN page_conflicts conflict ON conflict.campaignId = cached.campaignId AND conflict.slug = cached.slug
+    WHERE cached.campaignId = ? AND cached.dirty = 1
+  `).all(campaignId) as Array<{ slug: string; raw: string | null; sha: string | null }>).map((row) => [row.slug, row]));
+  return readPageCache(campaignId).pages.flatMap((page) => {
+    const upload = uploading.get(page.slug);
+    if (upload) return [upload];
+    const base = pending.get(page.slug);
+    if (!base) return [page];
+    if (!inRepository.has(page.slug)) return [];
+    return [base.raw ? parsePage(page.slug, base.raw, base.sha || undefined) : page];
+  });
 }
 
 export function removePageFromCache(campaignId: number, slug: string) {
@@ -108,7 +131,7 @@ export function upsertPageInCache(campaignId: number, page: WikiPage, savedToDis
       sha = excluded.sha,
       pageJson = excluded.pageJson,
       updatedAt = CURRENT_TIMESTAMP,
-      dirty = 0, lastSyncError = NULL
+      dirty = 0, syncBaseRaw = NULL, uploadSha = NULL, lastSyncError = NULL
     WHERE campaign_page_cache.dirty = 0 OR ? = 1
   `).run(campaignId, page.slug, page.sha || "", JSON.stringify(page), Number(savedToDisk));
 }
@@ -128,6 +151,8 @@ type SearchIndexDocument = {
   backlinks?: string[];
   keyLinks?: string[];
   parent?: string;
+  cover?: string;
+  coverDisplay?: "auto" | "portrait" | "banner" | "none";
 };
 
 function pageFromSearchDocument(doc: SearchIndexDocument): WikiPage {
@@ -144,7 +169,9 @@ function pageFromSearchDocument(doc: SearchIndexDocument): WikiPage {
     approvalStatus: doc.approvalStatus || "approved",
     knownToPlayers: doc.visibility === "players",
     keyLinks: doc.keyLinks || [],
-    parent: doc.parent
+    parent: doc.parent,
+    cover: doc.cover,
+    coverDisplay: doc.coverDisplay
   }, name);
   return {
     slug: doc.slug,
@@ -212,8 +239,7 @@ async function refresh(storage: StorageAdapter, campaign: Campaign): Promise<Pag
         `Refusing to shrink the page cache from ${cached.size} to ${entries.length} pages — the repository listing looks incomplete. Run Repair indexes to rebuild from source if this is intentional.`
       );
     }
-    const pages = await Promise.all(
-      entries.map(async (entry) => {
+    const pages = await mapWithConcurrency(entries, 8, async (entry) => {
         const slug = entry.name.replace(/\.md$/, "");
         const existing = cached.get(slug);
         // A dirty row is an unsynced local edit — it outranks the remote copy
@@ -235,8 +261,7 @@ async function refresh(storage: StorageAdapter, campaign: Campaign): Promise<Pag
         if (entry.text !== null) return parsePage(slug, entry.text, entry.sha);
         const file = await storage.getTextFile(entry.path);
         return parsePage(slug, file.text, file.sha);
-      })
-    );
+    });
     const replace = db.transaction((nextPages: WikiPage[]) => {
       const slugs = new Set(nextPages.map((page) => page.slug));
       const deleteRow = db.prepare("DELETE FROM campaign_page_cache WHERE campaignId = ? AND slug = ? AND dirty = 0 AND sha = ?");
@@ -280,6 +305,12 @@ export function refreshPageCache(storage: StorageAdapter, campaign: Campaign) {
   const task = refresh(storage, campaign).finally(() => refreshes.delete(campaign.id));
   refreshes.set(campaign.id, task);
   return task;
+}
+
+/** Refresh from this exact source, after any refresh already running from an older one. */
+export async function refreshPageCacheFrom(storage: StorageAdapter, campaign: Campaign) {
+  await refreshes.get(campaign.id)?.catch(() => undefined);
+  return refreshPageCache(storage, campaign);
 }
 
 export function refreshPageCacheInBackground(storage: StorageAdapter, campaign: Campaign) {

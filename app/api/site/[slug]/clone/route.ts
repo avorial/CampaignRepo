@@ -3,7 +3,7 @@ import { z } from "zod";
 import { currentUser } from "@/lib/auth";
 import { getCampaignRepositoryToken, getDb, getPublicSiteCampaign, incrementCloneCount } from "@/lib/db";
 import { commitFiles, createRepo, getContent, GitHubError, initializeRepo, isGitHubAppConnection } from "@/lib/github";
-import { loadCampaignTheme, loadPublicPages, saveCampaignTheme } from "@/lib/public-site";
+import { loadCampaignTheme, loadPublicPagesWithText, saveCampaignTheme } from "@/lib/public-site";
 import { serializePage } from "@/lib/markdown";
 import type { Campaign } from "@/lib/types";
 
@@ -31,7 +31,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message || "Choose a repository name." }, { status: 400 });
 
   try {
-    const [pages, theme] = await Promise.all([loadPublicPages(source), loadCampaignTheme(source)]);
+    const [pages, theme] = await Promise.all([loadPublicPagesWithText(source), loadCampaignTheme(source)]);
 
     // 1. A fresh repo + campaign, owned by the cloner.
     const created = await createRepo(user.githubToken, parsed.data.repoName, parsed.data.private);

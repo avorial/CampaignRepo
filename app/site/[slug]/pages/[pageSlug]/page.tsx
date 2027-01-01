@@ -5,9 +5,8 @@ import { renderArticle } from "@/lib/article";
 import type { CSSProperties } from "react";
 import { notFound } from "next/navigation";
 import { getPublicSiteCampaign } from "@/lib/db";
-import { loadCampaignTheme, sanitizePlayerPage } from "@/lib/public-site";
-import { getStorageAdapter } from "@/lib/storage";
-import { mediaSrc, parsePage, renderMarkdown, stripGmBlocks } from "@/lib/markdown";
+import { loadCampaignTheme, loadPublicPage } from "@/lib/public-site";
+import { mediaSrc, stripGmBlocks } from "@/lib/markdown";
 import { themeToCssVars } from "@/lib/theme";
 import Logo from "@/app/components/logo";
 
@@ -18,13 +17,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const campaign = getPublicSiteCampaign(slug);
   if (!campaign) return { title: "CampaignRepo" };
   try {
-    const storage = getStorageAdapter(campaign, null);
-    if (!storage) return { title: campaign.name };
-    const file = await storage.getTextFile(`wiki/pages/${pageSlug}.md`);
-    const page = sanitizePlayerPage(parsePage(pageSlug, file.text, file.sha));
-    if (page.frontmatter.visibility !== "players" || page.frontmatter.approvalStatus !== "approved") {
-      return { title: campaign.name };
-    }
+    const page = await loadPublicPage(campaign, pageSlug);
+    if (!page) return { title: campaign.name };
     const ogImages = page.frontmatter.cover
       ? [{ url: mediaSrc(page.frontmatter.cover, (p) => `/public-media/${slug}/${p.split("/").map(encodeURIComponent).join("/")}`) }]
       : [];
@@ -43,18 +37,14 @@ export default async function PublicPageRoute({ params }: { params: Promise<{ sl
   const campaign = getPublicSiteCampaign(slug);
   if (!campaign) notFound();
 
-  const storage = getStorageAdapter(campaign, null);
-  if (!storage) notFound();
-
   let pageHtml = "";
   let pageName = "";
   let pageSummary = "";
 
 
   try {
-    const file = await storage.getTextFile(`wiki/pages/${pageSlug}.md`);
-    const page = sanitizePlayerPage(parsePage(pageSlug, file.text, file.sha));
-    if (page.frontmatter.visibility !== "players" || page.frontmatter.approvalStatus !== "approved") notFound();
+    const page = await loadPublicPage(campaign, pageSlug);
+    if (!page) notFound();
 
     pageName = page.frontmatter.name;
     pageSummary = page.frontmatter.summary || "";

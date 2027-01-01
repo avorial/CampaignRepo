@@ -1,5 +1,6 @@
 import YAML from "yaml";
 import { getStorageAdapter } from "@/lib/storage";
+import { readDirectoryTexts } from "@/lib/directory-text";
 import { slugify } from "@/lib/slug";
 import type { Campaign } from "@/lib/types";
 import type { WorldDate } from "@/lib/calendar";
@@ -140,9 +141,9 @@ export function serializeSession(frontmatter: SessionFrontmatter, notes: string)
 
 export async function listSessions(campaign: Campaign, userToken?: string | null): Promise<Session[]> {
   const storage = adapterFor(campaign, userToken);
-  const files = await storage.listDirectoryTextFiles(sessionsDir);
+  const files = await readDirectoryTexts(storage, sessionsDir);
   return files
-    .map((f) => parseSession(f.name.replace(/\.md$/, ""), f.text ?? "", f.sha))
+    .map((f) => parseSession(f.name.replace(/\.md$/, ""), f.text, f.sha))
     .sort((a, b) => (b.frontmatter.date || "").localeCompare(a.frontmatter.date || "") || a.frontmatter.title.localeCompare(b.frontmatter.title));
 }
 

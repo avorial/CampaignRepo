@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import { canManageCampaign, getCampaign } from "@/lib/db";
-import { getStorageAdapter } from "@/lib/storage";
-import { parsePage, serializePage } from "@/lib/markdown";
-import { scheduleSearchIndexRebuild } from "@/lib/search";
+import { getStorageAdapter, isConflictError, isNotFoundError, StorageError, type StorageAdapter } from "@/lib/storage";
+import { editPage } from "@/lib/page-edits";
+import type { Campaign, WikiPage } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +20,16 @@ const removeSchema = z.object({
   target: z.string().min(1)
 });
 
+async function changeRelationships(storage: StorageAdapter, campaign: Campaign, slug: string, message: string, change: (page: WikiPage) => WikiPage["frontmatter"]["relationships"]) {
+  try {
+    await editPage(storage, campaign, slug, (page) => ({ frontmatter: { ...page.frontmatter, relationships: change(page) }, content: page.content }), message);
+    return null;
+  } catch (error) {
+    const status = isNotFoundError(error) ? 404 : isConflictError(error) ? 409 : 503;
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Could not save the relationship." }, { status });
+  }
+}
+
 export async function POST(req: Request, { params }: { params: Promise<{ id: string; slug: string }> }) {
   const user = await requireUser();
   const { id, slug } = await params;
@@ -30,20 +40,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!storage) return NextResponse.json({ error: "No storage" }, { status: 400 });
 
   const input = addSchema.parse(await req.json());
-  const filePath = `wiki/pages/${slug}.md`;
-
-  const file = await storage.getTextFile(filePath);
-  const page = parsePage(slug, file.text, file.sha);
-
-  const existing = page.frontmatter.relationships || [];
-  const isDupe = existing.some((r) => r.type === input.type && r.target === input.target);
-  if (isDupe) return NextResponse.json({ error: "Relationship already exists." }, { status: 409 });
+  const duplicate = (page: WikiPage) => (page.frontmatter.relationships || []).some((r) => r.type === input.type && r.target === input.target);
 
   const newRel = { type: input.type, target: input.target, ...(input.label ? { label: input.label } : {}), ...(input.notes ? { notes: input.notes } : {}) };
-  const updated = { ...page.frontmatter, relationships: [...existing, newRel] };
-
-  await storage.putFile(filePath, serializePage(updated, page.content), `CampaignRepo: add relationship to ${page.frontmatter.name || slug}`, file.sha);
-  scheduleSearchIndexRebuild(campaign);
+  const failed = await changeRelationships(storage, campaign, slug, `CampaignRepo: add relationship to ${slug}`, (page) => {
+    if (duplicate(page)) throw new StorageError("Relationship already exists.", 409);
+    return [...(page.frontmatter.relationships || []), newRel];
+  });
+  if (failed) return failed;
   return NextResponse.json({ ok: true, relationship: newRel });
 }
 
@@ -57,18 +61,12 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   if (!storage) return NextResponse.json({ error: "No storage" }, { status: 400 });
 
   const input = removeSchema.parse(await req.json());
-  const filePath = `wiki/pages/${slug}.md`;
-
-  const file = await storage.getTextFile(filePath);
-  const page = parsePage(slug, file.text, file.sha);
-
-  const filtered = (page.frontmatter.relationships || []).filter((r) => !(r.type === input.type && r.target === input.target));
-  if (filtered.length === (page.frontmatter.relationships || []).length) {
-    return NextResponse.json({ error: "Relationship not found." }, { status: 404 });
-  }
-
-  const updated = { ...page.frontmatter, relationships: filtered };
-  await storage.putFile(filePath, serializePage(updated, page.content), `CampaignRepo: remove relationship from ${page.frontmatter.name || slug}`, file.sha);
-  scheduleSearchIndexRebuild(campaign);
+  const failed = await changeRelationships(storage, campaign, slug, `CampaignRepo: remove relationship from ${slug}`, (page) => {
+    const existing = page.frontmatter.relationships || [];
+    const kept = existing.filter((r) => !(r.type === input.type && r.target === input.target));
+    if (kept.length === existing.length) throw new StorageError("Relationship not found.", 404);
+    return kept;
+  });
+  if (failed) return failed;
   return NextResponse.json({ ok: true });
 }

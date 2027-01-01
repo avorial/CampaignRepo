@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { getCampaign } from "@/lib/db";
 import { sanitizePlayerPage, visibleForRole } from "@/lib/player-view";
+import { readDirectoryTexts } from "@/lib/directory-text";
+import { withWorkingPages } from "@/lib/working-pages";
 import { aliasMapFromPages, resolveTarget } from "@/lib/links";
 import { readPageCache, readSearchIndexPageSnapshot, refreshPageCache } from "@/lib/page-cache";
 import { getStorageAdapter } from "@/lib/storage";
@@ -44,7 +46,7 @@ async function loadFamilyTrees(campaignId: number, storage: ReturnType<typeof ge
     byName.set(lookupKey(page.frontmatter.name), page);
     for (const alias of page.frontmatter.aliases || []) byName.set(lookupKey(alias), page);
   }
-  const files = await storage.listDirectoryTextFiles("wiki/family-trees", ".json").catch(() => []);
+  const files = await readDirectoryTexts(storage, "wiki/family-trees", ".json").catch(() => []);
   const trees: CampaignFamilyTree[] = [];
   for (const file of files) {
     if (!file.text) continue;
@@ -93,17 +95,10 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
 
   const cached = (await readSearchIndexPageSnapshot(storage)) || readPageCache(campaign.id);
   const snapshot = cached.pages.length ? cached : await refreshPageCache(storage, campaign);
-  const workingPages = new Map(readPageCache(campaign.id).pages.map(page => [page.slug, page]));
-  const allPages =
-    campaign.role === "player"
-      ? snapshot.pages.filter(page => {
-          const working = workingPages.get(page.slug);
-          return visibleForRole(page, "player") && (!working?.raw || visibleForRole(working, "player"));
-        }).map(page => {
-          const working = workingPages.get(page.slug);
-          return sanitizePlayerPage(working?.raw ? working : page);
-        })
-      : snapshot.pages;
+  const current = withWorkingPages(campaign.id, snapshot.pages, campaign.role === "player" ? "player" : "gm");
+  const allPages = campaign.role === "player"
+    ? current.filter(page => visibleForRole(page, "player")).map(page => sanitizePlayerPage(page))
+    : current;
 
   const pages = allPages.filter((page) => visibleForRole(page, campaign.role));
   const visibleSlugs = new Set(pages.map((page) => page.slug));

@@ -5,6 +5,8 @@ import { campaignYaml, repoReadme, starterPages, templateDirName } from "@/lib/t
 import { packFor } from "@/lib/template-packs";
 import { serializePage } from "@/lib/markdown";
 import { emptyRepositoryManifestText, repositoryManifestPath } from "@/lib/repository-manifest";
+import { mapWithConcurrency } from "@/lib/concurrency";
+export { mapWithConcurrency } from "@/lib/concurrency";
 
 const apiBase = "https://api.github.com";
 const appTokenPrefix = "github-app:";
@@ -24,9 +26,13 @@ export type GitHubAppManifestConversion = {
 const installationTokenCache = new Map<string, InstallationToken>();
 
 export class GitHubError extends Error {
-  constructor(message: string, public status?: number, public rateLimit?: GitHubRateLimit) {
+  constructor(message: string, public status?: number, public rateLimit?: GitHubRateLimit, public retryAt?: number) {
     super(message);
   }
+}
+
+function rateLimitError(retryAt: number, rateLimit?: GitHubRateLimit) {
+  return new GitHubError(`GitHub's hourly request limit is used up. Requests resume at ${new Date(retryAt).toISOString()}.`, 429, rateLimit, retryAt);
 }
 
 export type GitHubRateLimit = {
@@ -35,7 +41,7 @@ export type GitHubRateLimit = {
   reset?: string | null;
 };
 
-type GitTreeEntry = {
+export type GitTreeEntry = {
   path: string;
   mode?: string;
   type: string;
@@ -115,22 +121,38 @@ async function appInstallationAccessToken(token: string) {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-let lastRateLimit: { limit: string | null; remaining: string | null; reset: string | null; observedAt: string } | null = null;
+type CredentialUsage = { limit: string | null; remaining: string | null; reset: string | null; observedAt: string; retries: number; blockedUntil: number };
 
-/** Last GitHub rate-limit headers seen by this process — health/diagnostics only. */
-export function getLastGitHubRateLimit() {
-  return lastRateLimit;
+// GitHub counts requests per credential, and several campaigns can share one.
+// Keys are hashes: this map must never hold or expose a usable token.
+const usageByCredential = new Map<string, CredentialUsage>();
+
+function credentialKey(token: string) {
+  return crypto.createHash("sha256").update(token).digest("hex");
 }
 
-function recordRateLimit(res: Response) {
-  const limit = res.headers.get("x-ratelimit-limit");
-  if (!limit) return;
-  lastRateLimit = {
-    limit,
-    remaining: res.headers.get("x-ratelimit-remaining"),
-    reset: res.headers.get("x-ratelimit-reset"),
-    observedAt: new Date().toISOString()
+/** Requests left, retries and any pause for the account behind this token. Health only. */
+export function getGitHubRateLimit(token?: string | null) {
+  const usage = token ? usageByCredential.get(credentialKey(token)) : undefined;
+  return usage ? { ...usage, blockedUntil: usage.blockedUntil > Date.now() ? usage.blockedUntil : null } : null;
+}
+
+export function clearGitHubRateLimitsForTests() {
+  usageByCredential.clear();
+}
+
+function recordRateLimit(key: string, res: Response) {
+  const previous = usageByCredential.get(key);
+  const usage: CredentialUsage = {
+    limit: res.headers.get("x-ratelimit-limit") ?? previous?.limit ?? null,
+    remaining: res.headers.get("x-ratelimit-remaining") ?? previous?.remaining ?? null,
+    reset: res.headers.get("x-ratelimit-reset") ?? previous?.reset ?? null,
+    observedAt: new Date().toISOString(),
+    retries: previous?.retries ?? 0,
+    blockedUntil: previous?.blockedUntil ?? 0
   };
+  usageByCredential.set(key, usage);
+  return usage;
 }
 
 async function gh<T>(token: string, path: string, init: RequestInit = {}, resolveAppToken = true): Promise<T> {
@@ -146,8 +168,13 @@ async function gh<T>(token: string, path: string, init: RequestInit = {}, resolv
   // 429 (or 403 with a "secondary rate limit" body). Honor Retry-After when
   // present, otherwise back off exponentially with jitter. Each wait is capped
   // so a request never hangs for long; the real fix for bulk work is batching.
+  // An exhausted hourly allowance is different: retrying cannot help, so every
+  // campaign on that credential fails fast until GitHub's stated reset time.
   const maxRetries = 4;
+  const key = credentialKey(token);
   for (let attempt = 0; ; attempt++) {
+    const blockedUntil = usageByCredential.get(key)?.blockedUntil ?? 0;
+    if (blockedUntil > Date.now()) throw rateLimitError(blockedUntil);
     const res = await fetch(`${apiBase}${path}`, {
       ...init,
       headers,
@@ -155,7 +182,7 @@ async function gh<T>(token: string, path: string, init: RequestInit = {}, resolv
       // build a cached directory/file listing would hide a just-saved page.
       cache: "no-store"
     });
-    recordRateLimit(res);
+    const usage = recordRateLimit(key, res);
     if (res.ok) {
       if (res.status === 204) return undefined as T;
       return (await res.json()) as T;
@@ -171,7 +198,13 @@ async function gh<T>(token: string, path: string, init: RequestInit = {}, resolv
     const rateLimited =
       res.status === 429 ||
       (res.status === 403 && (retryAfter > 0 || remaining === "0" || /secondary rate limit|rate limit/i.test(text)));
+    const resetAt = Number(rateLimit.reset) * 1000;
+    if (rateLimited && remaining === "0" && resetAt > Date.now()) {
+      usage.blockedUntil = resetAt;
+      throw rateLimitError(resetAt, rateLimit);
+    }
     if (rateLimited && attempt < maxRetries) {
+      usage.retries++;
       const backoff = Math.min(30_000, 1000 * 2 ** attempt);
       const waitMs = (retryAfter > 0 ? Math.min(retryAfter * 1000, 30_000) : backoff) + Math.floor(Math.random() * 1000);
       await sleep(waitMs);
@@ -315,16 +348,26 @@ async function walkSubtrees(
   return entries;
 }
 
-export async function getRepositoryTreeEntries(token: string, campaign: Pick<Campaign, "owner" | "repo" | "branch">) {
-  const { treeSha } = await getBranchTreeSha(token, campaign);
-  const key = treeCacheKey(campaign, treeSha);
-  const cached = repositoryTreeCache.get(key);
-  if (cached) return cached;
+// A commit never changes, so its tree ID can be reused when building on it.
+const commitTrees = new Map<string, string>();
 
-  const response = await getGitTree(token, campaign, treeSha, true);
-  const entries = response.truncated ? await walkSubtrees(token, campaign, treeSha) : response.tree;
-  repositoryTreeCache.set(key, entries);
-  return entries;
+/** Every file in the branch's latest commit, plus that commit's ID. */
+export async function getRepositoryTree(token: string, campaign: Pick<Campaign, "owner" | "repo" | "branch">) {
+  const { commitSha, treeSha } = await getBranchTreeSha(token, campaign);
+  commitTrees.set(commitSha, treeSha);
+  if (commitTrees.size > 200) commitTrees.delete(commitTrees.keys().next().value!);
+  const key = treeCacheKey(campaign, treeSha);
+  let entries = repositoryTreeCache.get(key);
+  if (!entries) {
+    const response = await getGitTree(token, campaign, treeSha, true);
+    entries = response.truncated ? await walkSubtrees(token, campaign, treeSha) : response.tree;
+    repositoryTreeCache.set(key, entries);
+  }
+  return { head: commitSha, entries };
+}
+
+export async function getRepositoryTreeEntries(token: string, campaign: Pick<Campaign, "owner" | "repo" | "branch">) {
+  return (await getRepositoryTree(token, campaign)).entries;
 }
 
 export function clearRepositoryTreeCacheForTests() {
@@ -368,9 +411,12 @@ export async function deleteFile(token: string, campaign: Pick<Campaign, "owner"
 }
 
 export async function listDirectory(token: string, campaign: Campaign, dir: string) {
+  return directoryEntries(await getRepositoryTreeEntries(token, campaign), dir);
+}
+
+export function directoryEntries(entries: GitTreeEntry[], dir: string) {
   const directory = normalizeDir(dir);
   const prefix = directory ? `${directory}/` : "";
-  const entries = await getRepositoryTreeEntries(token, campaign);
   return entries
     .filter((entry) => {
       if (!entry.path.startsWith(prefix)) return false;
@@ -386,10 +432,14 @@ export async function listDirectory(token: string, campaign: Campaign, dir: stri
     }));
 }
 
+/** Names and versions only. Read the text with lib/directory-text.ts. */
 export async function listDirectoryTextFiles(token: string, campaign: Campaign, dir: string, extension = ".md") {
+  return directoryTextEntries(await getRepositoryTreeEntries(token, campaign), dir, extension);
+}
+
+export function directoryTextEntries(entries: GitTreeEntry[], dir: string, extension = ".md") {
   const directory = normalizeDir(dir);
   const prefix = directory ? `${directory}/` : "";
-  const entries = await getRepositoryTreeEntries(token, campaign);
   return entries
     .filter((entry) => {
       if (entry.type !== "blob" || !entry.path.endsWith(extension) || !entry.path.startsWith(prefix)) return false;
@@ -404,20 +454,7 @@ export async function listDirectoryTextFiles(token: string, campaign: Campaign, 
     }));
 }
 
-/** Run an async map with a bounded number of in-flight tasks (keeps bursts of
- *  concurrent GitHub reads/writes from tripping the secondary rate limit). */
-export async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let cursor = 0;
-  const worker = async () => {
-    while (cursor < items.length) {
-      const index = cursor++;
-      results[index] = await fn(items[index], index);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length || 1)) }, worker));
-  return results;
-}
+const branchMoved = "Branch changed during sync. Retrying against the latest version.";
 
 export type CommitFile = { path: string; content?: string; encoding?: "utf-8" | "base64"; delete?: boolean };
 
@@ -438,10 +475,16 @@ export async function commitFiles(
   const repoBase = `/repos/${campaign.owner}/${campaign.repo}`;
   const branch = encodeURIComponent(campaign.branch);
 
-  const ref = await gh<{ object: { sha: string } }>(token, `${repoBase}/git/ref/heads/${branch}`);
-  const baseCommitSha = ref.object.sha;
-  if (expectedHead && expectedHead !== baseCommitSha) throw new Error("Branch changed during sync. Retrying against the latest version.");
-  const baseCommit = await gh<{ tree: { sha: string } }>(token, `${repoBase}/git/commits/${baseCommitSha}`);
+  // A caller that just read this commit already knows its tree. The ref update
+  // below still fails if the branch moved, because it must be a fast-forward.
+  let baseCommitSha = expectedHead;
+  let baseTreeSha = expectedHead && commitTrees.get(expectedHead);
+  if (!baseCommitSha || !baseTreeSha) {
+    const ref = await gh<{ object: { sha: string } }>(token, `${repoBase}/git/ref/heads/${branch}`);
+    baseCommitSha = ref.object.sha;
+    if (expectedHead && expectedHead !== baseCommitSha) throw new Error(branchMoved);
+    baseTreeSha = (await gh<{ tree: { sha: string } }>(token, `${repoBase}/git/commits/${baseCommitSha}`)).tree.sha;
+  }
 
   const tree = await mapWithConcurrency(files, 5, async (file) => {
     if (file.delete) {
@@ -461,16 +504,21 @@ export async function commitFiles(
 
   const newTree = await gh<{ sha: string }>(token, `${repoBase}/git/trees`, {
     method: "POST",
-    body: JSON.stringify({ base_tree: baseCommit.tree.sha, tree })
+    body: JSON.stringify({ base_tree: baseTreeSha, tree })
   });
   const commit = await gh<{ sha: string }>(token, `${repoBase}/git/commits`, {
     method: "POST",
     body: JSON.stringify({ message, tree: newTree.sha, parents: [baseCommitSha] })
   });
-  await gh(token, `${repoBase}/git/refs/heads/${branch}`, {
-    method: "PATCH",
-    body: JSON.stringify({ sha: commit.sha })
-  });
+  try {
+    await gh(token, `${repoBase}/git/refs/heads/${branch}`, {
+      method: "PATCH",
+      body: JSON.stringify({ sha: commit.sha })
+    });
+  } catch (error) {
+    if (error instanceof GitHubError && error.status === 422 && /fast.?forward/i.test(error.message)) throw new GitHubError(branchMoved, 409);
+    throw error;
+  }
   return { commit: commit.sha, files: files.length };
 }
 

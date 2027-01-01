@@ -1,14 +1,19 @@
 ﻿import { NextResponse } from "next/server";
 import { campaignRequest } from "@/lib/campaign-request";
-import { getStorageAdapter } from "@/lib/storage";
+import { getCampaignRepositoryToken } from "@/lib/db";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import { readDirectoryTexts, readListedText } from "@/lib/directory-text";
+import { getStorageAdapter, type StorageAdapter } from "@/lib/storage";
+import type { WikiPage } from "@/lib/types";
 import { parsePage } from "@/lib/markdown";
 import { playerSecretRisks } from "@/lib/page-privacy";
 import { aliasMapFromPages, resolveTarget } from "@/lib/links";
 import { REL_TYPE_MAP } from "@/lib/relationships";
 import { readPageCache, readRemoteCheckState } from "@/lib/page-cache";
+import { readWorkingPages, type WorkingPage } from "@/lib/working-pages";
 import { countDirtyPages, listPageConflicts } from "@/lib/sync-queue";
 import { listCampaignPendingJobs } from "@/lib/pending-jobs";
-import { getLastGitHubRateLimit } from "@/lib/github";
+import { getGitHubRateLimit } from "@/lib/github";
 import { readRepositoryManifestText, repositoryManifestPath } from "@/lib/repository-manifest";
 
 export const dynamic = "force-dynamic";
@@ -27,16 +32,62 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const storage = getStorageAdapter(campaign);
   if (!storage) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  const [files, media] = await Promise.all([
-    storage.listDirectoryTextFiles("wiki/pages"),
-    storage.listDirectory("wiki/media")
-  ]);
-  const pages = files.map((f) => parsePage(f.name.replace(/\.md$/, ""), f.text ?? "", f.sha));
+  const findings: Finding[] = [];
+  const saved = readWorkingPages(campaign.id);
+  const remoteCheck = readRemoteCheckState(campaign.id);
+  const cacheState = readPageCache(campaign.id);
+  const generated = {
+    pageFiles: 0,
+    manifestPages: null as number | null,
+    searchDocs: null as number | null,
+    cacheRows: saved.size,
+    cacheRefreshedAt: cacheState.refreshedAt,
+    cacheRefreshError: cacheState.refreshError,
+    remoteCheckedAt: remoteCheck.remoteCheckedAt,
+    remoteHeadSha: remoteCheck.remoteHeadSha,
+    dirtyPages: countDirtyPages(campaign.id),
+    gitHubRateLimit: null as ReturnType<typeof getGitHubRateLimit>
+  };
+  const report = (pageCount: number, mediaCount: number) => {
+    findings.push(...syncFindings(campaign.id, saved));
+    if (campaign.storageBackend === "github") generated.gitHubRateLimit = getGitHubRateLimit(getCampaignRepositoryToken(campaign.id));
+    const counts = findings.reduce<Record<string, number>>((acc, f) => {
+      acc[f.type] = (acc[f.type] || 0) + 1;
+      return acc;
+    }, {});
+    return NextResponse.json({ pageCount, mediaCount, findings, counts, generated });
+  };
+
+  let source: StorageAdapter;
+  let media: Awaited<ReturnType<StorageAdapter["listDirectory"]>>;
+  let pages: WikiPage[];
+  try {
+    source = (await storage.snapshot()).files;
+    const files = await source.listDirectoryTextFiles("wiki/pages");
+    media = await source.listDirectory("wiki/media");
+    generated.pageFiles = files.length;
+    // Check what the GM sees: the pending edit if there is one, else the file.
+    pages = await mapWithConcurrency(files, 6, async (file) => {
+      const slug = slugFromPagePath(file.name);
+      const own = saved.get(slug);
+      if (own?.page.raw.trim() && (own.dirty || own.page.sha === file.sha)) return own.page;
+      return parsePage(slug, (await readListedText(source, file)).text, file.sha);
+    });
+  } catch (error) {
+    // Saved edits and conflicts live in SQLite, so an outage must not hide them.
+    findings.push({
+      type: "source-unavailable",
+      severity: "error",
+      title: "Campaign files could not be read",
+      detail: `${error instanceof Error ? error.message : "Storage is unavailable."} Only saved edits and queued work are listed below.`
+    });
+    return report(saved.size, 0);
+  }
   const bySlug = new Map(pages.map((p) => [p.slug, p]));
   const aliasMap = aliasMapFromPages(pages);
   const mediaNames = new Set(media.filter((e) => e.type === "file").map((e) => e.name));
-
-  const findings: Finding[] = [];
+  // The indexes describe the repository, so a pending edit is not drift.
+  const isPending = (slug: string) => Boolean(saved.get(slug)?.dirty);
 
   const aliasOwners = new Map<string, string[]>();
   for (const page of pages) {
@@ -120,7 +171,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const WARN_SIZE = 1 * 1024 * 1024;
   const ERROR_SIZE = 10 * 1024 * 1024;
   for (const entry of media) {
-    if (entry.type !== "file" || !entry.size || entry.name === ".gitkeep") continue;
+    if (entry.type !== "file" || !entry.size || entry.name === ".gitkeep" || entry.name === "media.json") continue;
     if (entry.size >= ERROR_SIZE) {
       findings.push({ type: "oversized-file", severity: "error", title: entry.name, detail: `${(entry.size / 1024 / 1024).toFixed(1)} MB — exceeds 10 MB hard limit for GitHub API uploads.` });
     } else if (entry.size >= WARN_SIZE) {
@@ -143,7 +194,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     }
   }
   for (const entry of media) {
-    if (entry.type !== "file" || entry.name === ".gitkeep") continue;
+    if (entry.type !== "file" || entry.name === ".gitkeep" || entry.name === "media.json") continue;
     if (!referencedMedia.has(entry.name)) {
       findings.push({ type: "unused-media", severity: "info", title: entry.name, detail: `Not referenced by any page — safe to delete from the media manager.` });
     }
@@ -151,12 +202,12 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
 
   // Maps: validate pins pointing at non-existent pages or missing media, and routes with invalid pin indices.
   try {
-    const mapFiles = await storage.listDirectoryTextFiles("wiki/maps", ".json");
+    const mapFiles = await readDirectoryTexts(source, "wiki/maps", ".json");
     const parsedMaps = mapFiles
       .filter((mf) => mf.name.endsWith(".json"))
       .map((mf) => {
         const slug = mf.name.replace(/\.json$/, "");
-        try { return { slug, data: JSON.parse(mf.text ?? "{}") as Record<string, unknown> }; } catch { return null; }
+        try { return { slug, data: JSON.parse(mf.text || "{}") as Record<string, unknown> }; } catch { return null; }
       })
       .filter((m): m is { slug: string; data: Record<string, unknown> } => m !== null);
     const mapSlugs = new Set(parsedMaps.map((m) => m.slug));
@@ -195,19 +246,8 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   // Generated state: the manifest, search snapshot, and page cache are
   // disposable outputs rebuilt from page source. When they disagree with the
   // source, the source is right — report the drift and point at Repair.
-  const generated = {
-    pageFiles: pages.length,
-    manifestPages: null as number | null,
-    searchDocs: null as number | null,
-    cacheRows: 0,
-    cacheRefreshedAt: null as string | null,
-    cacheRefreshError: null as string | null,
-    remoteCheckedAt: null as string | null,
-    remoteHeadSha: null as string | null,
-    gitHubRateLimit: getLastGitHubRateLimit()
-  };
   try {
-    const manifestFile = await storage.getTextFile(repositoryManifestPath);
+    const manifestFile = await source.getTextFile(repositoryManifestPath);
     try {
       const manifest = readRepositoryManifestText(manifestFile.text);
       generated.manifestPages = manifest.pages.length;
@@ -221,34 +261,34 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       }
       for (const entry of manifest.pages) {
         const slug = slugFromPagePath(entry.path);
-        const source = bySlug.get(slug);
-        if (!source) continue;
-        const title = source.frontmatter.name || slug;
-        if (entry.type !== source.frontmatter.category) {
+        const page = bySlug.get(slug);
+        if (!page || isPending(slug)) continue;
+        const title = page.frontmatter.name || slug;
+        if (entry.type !== page.frontmatter.category) {
           findings.push({
             type: "manifest-source-mismatch",
             severity: "error",
             slug,
             title,
-            detail: `Manifest says category "${entry.type}" but page source says "${source.frontmatter.category}". Run Repair indexes after confirming the page source is correct.`
+            detail: `Manifest says category "${entry.type}" but page source says "${page.frontmatter.category}". Run Repair indexes after confirming the page source is correct.`
           });
         }
-        if ((entry.parent || "") !== (source.frontmatter.parent || "")) {
+        if ((entry.parent || "") !== (page.frontmatter.parent || "")) {
           findings.push({
             type: "manifest-source-mismatch",
             severity: "warn",
             slug,
             title,
-            detail: `Manifest parent "${entry.parent || ""}" differs from page source parent "${source.frontmatter.parent || ""}". Run Repair indexes after confirming the page source is correct.`
+            detail: `Manifest parent "${entry.parent || ""}" differs from page source parent "${page.frontmatter.parent || ""}". Run Repair indexes after confirming the page source is correct.`
           });
         }
-        if ((entry.visibility || "gm") !== source.frontmatter.visibility || (entry.approvalStatus || "approved") !== source.frontmatter.approvalStatus) {
+        if ((entry.visibility || "gm") !== page.frontmatter.visibility || (entry.approvalStatus || "approved") !== page.frontmatter.approvalStatus) {
           findings.push({
             type: "manifest-source-mismatch",
             severity: "warn",
             slug,
             title,
-            detail: `Manifest visibility/approval (${entry.visibility || "gm"}/${entry.approvalStatus || "approved"}) differs from page source (${source.frontmatter.visibility}/${source.frontmatter.approvalStatus}).`
+            detail: `Manifest visibility/approval (${entry.visibility || "gm"}/${entry.approvalStatus || "approved"}) differs from page source (${page.frontmatter.visibility}/${page.frontmatter.approvalStatus}).`
           });
         }
       }
@@ -269,7 +309,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     });
   }
   try {
-    const searchFile = await storage.getTextFile("wiki/search/index.json");
+    const searchFile = await source.getTextFile("wiki/search/index.json");
     const docs = JSON.parse(searchFile.text) as Array<{ slug?: string; category?: string; parent?: string; visibility?: string; approvalStatus?: string }>;
     const pageDocs = docs.filter((doc) => doc?.slug && doc.category !== "media" && !String(doc.slug).startsWith("media/"));
     generated.searchDocs = pageDocs.length;
@@ -284,34 +324,34 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     for (const doc of pageDocs) {
       if (!doc.slug) continue;
       const slug = String(doc.slug);
-      const source = bySlug.get(slug);
-      if (!source) continue;
-      const title = source.frontmatter.name || slug;
-      if (doc.category !== source.frontmatter.category) {
+      const page = bySlug.get(slug);
+      if (!page || isPending(slug)) continue;
+      const title = page.frontmatter.name || slug;
+      if (doc.category !== page.frontmatter.category) {
         findings.push({
           type: "search-source-mismatch",
           severity: "error",
           slug,
           title,
-          detail: `Search snapshot says category "${doc.category}" but page source says "${source.frontmatter.category}". Run Repair indexes after confirming the page source is correct.`
+          detail: `Search snapshot says category "${doc.category}" but page source says "${page.frontmatter.category}". Run Repair indexes after confirming the page source is correct.`
         });
       }
-      if ((doc.parent || "") !== (source.frontmatter.parent || "")) {
+      if ((doc.parent || "") !== (page.frontmatter.parent || "")) {
         findings.push({
           type: "search-source-mismatch",
           severity: "warn",
           slug,
           title,
-          detail: `Search snapshot parent "${doc.parent || ""}" differs from page source parent "${source.frontmatter.parent || ""}". Run Repair indexes after confirming the page source is correct.`
+          detail: `Search snapshot parent "${doc.parent || ""}" differs from page source parent "${page.frontmatter.parent || ""}". Run Repair indexes after confirming the page source is correct.`
         });
       }
-      if ((doc.visibility || "gm") !== source.frontmatter.visibility || (doc.approvalStatus || "approved") !== source.frontmatter.approvalStatus) {
+      if ((doc.visibility || "gm") !== page.frontmatter.visibility || (doc.approvalStatus || "approved") !== page.frontmatter.approvalStatus) {
         findings.push({
           type: "search-source-mismatch",
           severity: "warn",
           slug,
           title,
-          detail: `Search snapshot visibility/approval (${doc.visibility || "gm"}/${doc.approvalStatus || "approved"}) differs from page source (${source.frontmatter.visibility}/${source.frontmatter.approvalStatus}).`
+          detail: `Search snapshot visibility/approval (${doc.visibility || "gm"}/${doc.approvalStatus || "approved"}) differs from page source (${page.frontmatter.visibility}/${page.frontmatter.approvalStatus}).`
         });
       }
     }
@@ -323,52 +363,8 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       detail: "wiki/search/index.json is missing or unreadable. Run Repair indexes to regenerate it."
     });
   }
-  const cache = readPageCache(campaign.id);
-  const remoteCheck = readRemoteCheckState(campaign.id);
-  generated.cacheRows = cache.pages.length;
-  generated.cacheRefreshedAt = cache.refreshedAt;
-  generated.cacheRefreshError = cache.refreshError;
-  generated.remoteCheckedAt = remoteCheck.remoteCheckedAt;
-  generated.remoteHeadSha = remoteCheck.remoteHeadSha;
-  const dirtyPages = countDirtyPages(campaign.id);
-  for (const job of listCampaignPendingJobs(campaign.id)) {
-    const label = job.kind === "sync" ? "Git sync" : "Index rebuild";
-    findings.push({
-      type: "pending-background-job",
-      severity: job.lastError ? "warn" : "info",
-      title: `${label} ${job.lastError ? "retry queued" : "queued"}`,
-      detail: `Scheduled for ${new Date(job.dueAt).toISOString()}.${job.lastError ? ` Failed attempts: ${job.attempts || 0}. Last error: ${job.lastError}` : ""}`
-    });
-  }
-  const conflicts = listPageConflicts(campaign.id);
-  (generated as { dirtyPages?: number }).dirtyPages = dirtyPages;
-  if (dirtyPages) {
-    findings.push({
-      type: "unsynced-local-edits",
-      severity: "warn",
-      title: `${dirtyPages} unsynced local edit${dirtyPages === 1 ? "" : "s"}`,
-      detail: "These pages are saved locally but not yet committed to Git. Run Sync now, or wait for the background retry."
-    });
-  }
-  for (const conflict of conflicts) {
-    findings.push({
-      type: "page-conflict",
-      severity: "error",
-      slug: conflict.slug,
-      title: conflict.slug,
-      detail: "This page was edited locally and remotely. Resolve the conflict by keeping the local edit or adopting the remote version."
-    });
-  }
-  if (cache.refreshError) {
-    findings.push({
-      type: "cache-refresh-error",
-      severity: "warn",
-      title: "Page cache refresh failed",
-      detail: `Last refresh error: ${cache.refreshError}`
-    });
-  }
   const sourceBodies = new Map(pages.map((page) => [page.slug, Boolean(page.content.trim())]));
-  for (const row of cache.pages) {
+  for (const { page: row } of saved.values()) {
     if (!row.content.trim() && sourceBodies.get(row.slug)) {
       findings.push({
         type: "empty-cache-body",
@@ -380,9 +376,50 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     }
   }
 
-  const counts = findings.reduce<Record<string, number>>((acc, f) => {
-    acc[f.type] = (acc[f.type] || 0) + 1;
-    return acc;
-  }, {});
-  return NextResponse.json({ pageCount: pages.length, mediaCount: media.filter((e) => e.type === "file").length, findings, counts, generated });
+  return report(pages.length, media.filter((e) => e.type === "file").length);
+}
+
+/** Pending edits, queued work and conflicts. All of it comes from SQLite. */
+function syncFindings(campaignId: number, saved: Map<string, WorkingPage>): Finding[] {
+  const findings: Finding[] = [];
+  const conflicts = listPageConflicts(campaignId);
+  for (const job of listCampaignPendingJobs(campaignId)) {
+    const label = job.kind === "sync" ? "Git sync" : "Index rebuild";
+    findings.push({
+      type: "pending-background-job",
+      severity: job.lastError ? "warn" : "info",
+      title: `${label} ${job.lastError ? "retry queued" : "queued"}`,
+      detail: `Scheduled for ${new Date(job.dueAt).toISOString()}.${job.lastError ? ` Failed attempts: ${job.attempts || 0}. Last error: ${job.lastError}` : ""}`
+    });
+  }
+  const waiting = countDirtyPages(campaignId) - conflicts.length;
+  if (waiting > 0) {
+    findings.push({
+      type: "unsynced-local-edits",
+      severity: "warn",
+      title: `${waiting} unsynced local edit${waiting === 1 ? "" : "s"}`,
+      detail: "These pages are saved locally but not yet committed to Git. Run Sync now, or wait for the background retry."
+    });
+  }
+  for (const conflict of conflicts) {
+    findings.push({
+      type: "page-conflict",
+      severity: "error",
+      slug: conflict.slug,
+      title: saved.get(conflict.slug)?.page.frontmatter.name || conflict.slug,
+      detail: conflict.remoteSha
+        ? "This page was edited here and on GitHub. Compare the versions, then choose which to keep."
+        : "This page has an edit here, but its file was deleted on GitHub. Restore it or accept the deletion."
+    });
+  }
+  const { refreshError } = readPageCache(campaignId);
+  if (refreshError) {
+    findings.push({
+      type: "cache-refresh-error",
+      severity: "warn",
+      title: "Page cache refresh failed",
+      detail: `Last refresh error: ${refreshError}`
+    });
+  }
+  return findings;
 }

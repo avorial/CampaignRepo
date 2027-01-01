@@ -57,6 +57,7 @@ function makeStorage(files: Map<string, string>): StorageAdapter {
     async listRecentCommits() {
       return [];
     },
+    async snapshot() { return { files: this }; },
     async initializeRepo() {}
   };
 }

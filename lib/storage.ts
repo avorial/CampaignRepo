@@ -44,7 +44,16 @@ export interface StorageAdapter {
   listRecentCommits(perPage?: number): Promise<StorageCommit[]>;
 
   initializeRepo(campaign: Campaign): Promise<void>;
+
+  /**
+   * A view for related reads. On GitHub every read through `files` comes from
+   * the one commit named by `head`, however long the work takes. Pass `head` to
+   * commitFiles to refuse the write if the branch has moved since.
+   */
+  snapshot(): Promise<StorageSnapshot>;
 }
+
+export type StorageSnapshot = { head?: string; files: StorageAdapter };
 
 export class StorageError extends Error {
   readonly status: number;

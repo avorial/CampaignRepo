@@ -44,7 +44,7 @@ The other methods are `initialize`, which works without a token, and `resources/
 | `create_page` | Creates one page, unapproved | `campaignId`\*, `name`\*, `category`, `content` | GM or owner |
 | `create_pages` | Creates many unapproved pages in one commit | `campaignId`\*, `pages`\* (each with `name`\*, `category`, `content`) | GM or owner |
 | `propose_page_update` | Changes a page and marks it unapproved | `campaignId`\*, `slug`\*, `content`, `frontmatter` | GM or owner |
-| `update_pages` | Changes frontmatter on many pages in one commit | `campaignId`\*, `updates`\* (each with `slug`\*, `category`, `frontmatter`) | GM or owner |
+| `update_pages` | Changes frontmatter on many pages together | `campaignId`\*, `updates`\* (each with `slug`\*, `category`, `frontmatter`) | GM or owner |
 | `list_templates` | Lists the campaign's templates | `campaignId`\* | GM or owner |
 | `create_template` | Creates a template, already approved | `campaignId`\*, `name`\*, `gameType`, `category`, `summary`, `tags`, `content` | GM or owner |
 | `list_media` | Lists media files with Markdown links | `campaignId`\* | GM or owner |
@@ -68,16 +68,16 @@ A player sees a page only if it is both `visibility: players` and `approvalStatu
 ## Writing pages
 
 - Pages from `create_page`, `create_pages` and `propose_page_update` wait for a GM to approve them.
-- `update_pages` keeps each page's status unless you send a new `approvalStatus`. It lists slugs it couldn't find under `missing`.
+- `update_pages` keeps each page's status unless you send a new `approvalStatus`. It lists slugs it couldn't find under `missing`, and pages waiting for a conflict choice under `conflicts`.
 - `create_template` is approved straight away.
-- For bulk work, use `create_pages` and `update_pages`. Each makes one commit, so GitHub doesn't slow you down.
-- A page's slug comes from its name. Search before you create: `create_pages` replaces a page that has the same slug, and so does `create_page` in a local folder campaign.
+- For bulk work, use `create_pages` and `update_pages`. Each sends all its pages in one commit, so GitHub doesn't slow you down.
+- A page's slug comes from its name. `create_pages` never replaces a page: it skips names already in use and lists them under `existing`. `create_page` replaces a page with the same slug in a local folder campaign, so search first.
 - `upload_media` may convert a PNG or JPEG to WebP and change the extension. Link with the `markdown` or `path` it returns.
 
 ## Limits
 
 - A failed tool call throws. You get an HTTP error, not a JSON-RPC error object. An unknown tool name is different: it returns `404` with JSON-RPC error `-32601`.
-- MCP writes go straight to storage. If one fails, it isn't retried. [architecture.md](architecture.md) explains how saves made in the app are handled.
+- In GitHub campaigns, `update_pages`, `propose_page_update` and `review_page` save at once and upload within 15 minutes. `syncPending` is `true` while an upload is waiting. Other writes go straight to storage and aren't retried. [architecture.md](architecture.md) explains how saves made in the app are handled.
 
 ## HTTP routes
 

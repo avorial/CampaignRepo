@@ -1,99 +1,50 @@
 import YAML from "yaml";
-import type { Campaign, SearchDocument, WikiPage } from "@/lib/types";
+import type { Campaign, WikiPage } from "@/lib/types";
 import { themePresetForGame, categoryPresetForGame } from "@/lib/game-pack-branding";
 import { getStorageAdapter, type StorageAdapter } from "@/lib/storage";
-import { normalizeFrontmatter, parsePage, stripGmBlocks } from "@/lib/markdown";
+import { parsePage, stripGmBlocks } from "@/lib/markdown";
 import { parseQuest, type Quest } from "@/lib/quests";
 import { sanitizeTheme, type CampaignTheme } from "@/lib/theme";
-import { readRepositoryManifestSnapshot } from "@/lib/repository-manifest";
-
-import { canPlayerRead, sanitizePlayerPage } from "@/lib/player-view";
+import { readManifestPageSnapshot, readSearchIndexPageSnapshot } from "@/lib/page-cache";
+import { mapWithConcurrency } from "@/lib/concurrency";
+import { readDirectoryTexts } from "@/lib/directory-text";
+import { pagesHeldFromPlayers, readCurrentPage, withWorkingPages } from "@/lib/working-pages";
+import { playerView } from "@/lib/player-view";
 export { sanitizePlayerPage } from "@/lib/player-view";
 
-function publicPageFromSearchDocument(doc: SearchDocument): WikiPage | null {
-  if (!doc.slug || doc.category === "media" || doc.slug.startsWith("media/")) return null;
-  if (doc.visibility !== "players" || doc.approvalStatus !== "approved") return null;
-  const name = doc.title || doc.slug.replace(/-/g, " ");
-  return sanitizePlayerPage({
-    slug: doc.slug,
-    frontmatter: normalizeFrontmatter({
-      name,
-      title: name,
-      category: doc.category || "lore",
-      type: doc.category || "lore",
-      summary: doc.summary || "",
-      tags: doc.tags || [],
-      aliases: doc.aliases || [],
-      visibility: doc.visibility,
-      approvalStatus: doc.approvalStatus,
-      knownToPlayers: true,
-      keyLinks: doc.keyLinks || [],
-      parent: doc.parent,
-      cover: doc.cover,
-      coverDisplay: doc.coverDisplay
-    }, name),
-    content: "",
-    raw: "",
-    outgoingLinks: (doc.links || []).map((target) => ({ target, label: target })),
-    playerOutgoingLinks: (doc.playerLinks || []).map((target) => ({ target, label: target })),
-    backlinks: doc.backlinks || []
-  });
-}
-
-async function loadPublicPagesFromSearchIndex(storage: StorageAdapter): Promise<WikiPage[] | null> {
-  try {
-    const file = await storage.getTextFile("wiki/search/index.json");
-    const docs = JSON.parse(file.text) as SearchDocument[];
-    const pages = docs.flatMap((doc) => {
-      const page = publicPageFromSearchDocument(doc);
-      return page ? [page] : [];
-    });
-    if (!pages.length) return null;
-    return pages.sort((a, b) => a.frontmatter.name.localeCompare(b.frontmatter.name));
-  } catch {
-    return null;
-  }
-}
-
-async function loadPublicPagesFromManifest(storage: StorageAdapter): Promise<WikiPage[] | null> {
-  try {
-    const snapshot = await readRepositoryManifestSnapshot(storage);
-    const pages = snapshot.pages
-      .filter(canPlayerRead)
-      .map((page) => sanitizePlayerPage(page));
-    if (!pages.length) return null;
-    return pages.sort((a, b) => a.frontmatter.name.localeCompare(b.frontmatter.name));
-  } catch {
-    return null;
-  }
+/** Every page the repository knows about, without bodies when an index can list them. */
+async function listRepositoryPages(storage: StorageAdapter): Promise<WikiPage[]> {
+  const indexed = (await readManifestPageSnapshot(storage)) || (await readSearchIndexPageSnapshot(storage));
+  if (indexed) return indexed.pages;
+  const files = await readDirectoryTexts(storage, "wiki/pages");
+  return files.map((file) => parsePage(file.name.replace(/\.md$/, ""), file.text, file.sha));
 }
 
 /**
- * Load the player-safe pages for a campaign straight from its storage —
- * only pages that are player-visible AND approved, with GM blocks stripped.
- * Used by the public published site (no auth) and reusable by the player portal.
+ * Load the player-safe pages for a campaign: only pages that are player-visible
+ * AND approved, with GM blocks stripped. Saved edits count at once, so hiding a
+ * page removes it here before the next upload. Most entries carry no body; use
+ * `loadPublicPagesWithText` when the text matters.
  */
 export async function loadPublicPages(campaign: Campaign, userToken?: string | null): Promise<WikiPage[]> {
   const storage = getStorageAdapter(campaign, userToken);
   if (!storage) return [];
-  const manifestPages = await loadPublicPagesFromManifest(storage);
-  if (manifestPages) return manifestPages;
-  const snapshotPages = await loadPublicPagesFromSearchIndex(storage);
-  if (snapshotPages) return snapshotPages;
-  const entries = await storage.listDirectory("wiki/pages");
-  const pages = await Promise.all(
-    entries
-      .filter((entry) => entry.type === "file" && entry.name.endsWith(".md"))
-      .map(async (entry) => {
-        const slug = entry.name.replace(/\.md$/, "");
-        const file = await storage.getTextFile(entry.path);
-        return parsePage(slug, file.text, file.sha);
-      })
-  );
-  return pages
-    .filter(canPlayerRead)
-    .map((page) => sanitizePlayerPage(page))
+  return withWorkingPages(campaign.id, await listRepositoryPages(storage), "player")
+    .flatMap((page) => playerView(page) ?? [])
     .sort((a, b) => a.frontmatter.name.localeCompare(b.frontmatter.name));
+}
+
+/** One public page with its text, or null if players may not read it now. */
+export async function loadPublicPage(campaign: Campaign, slug: string): Promise<WikiPage | null> {
+  const storage = getStorageAdapter(campaign, null);
+  if (!storage || pagesHeldFromPlayers(campaign.id).has(slug)) return null;
+  return playerView(await readCurrentPage(storage, campaign.id, slug));
+}
+
+/** The public pages with their full player-safe text. Fails rather than return a page without its body. */
+export async function loadPublicPagesWithText(campaign: Campaign): Promise<WikiPage[]> {
+  const pages = await mapWithConcurrency(await loadPublicPages(campaign), 6, (page) => loadPublicPage(campaign, page.slug));
+  return pages.flatMap((page) => page ?? []);
 }
 
 /** Load public-safe quests for a published world. GM-only quest descriptions are never exposed. */
@@ -101,9 +52,9 @@ export async function loadPublicQuests(campaign: Campaign, userToken?: string | 
   const storage = getStorageAdapter(campaign, userToken);
   if (!storage) return [];
   try {
-    const files = await storage.listDirectoryTextFiles("wiki/quests");
+    const files = await readDirectoryTexts(storage, "wiki/quests");
     return files
-      .map((file) => parseQuest(file.name.replace(/\.md$/, ""), file.text ?? "", file.sha))
+      .map((file) => parseQuest(file.name.replace(/\.md$/, ""), file.text, file.sha))
       .filter((quest) => quest.frontmatter.visibility === "players")
       .map((quest) => ({ ...quest, description: stripGmBlocks(quest.description) }))
       .sort((a, b) => a.frontmatter.title.localeCompare(b.frontmatter.title));

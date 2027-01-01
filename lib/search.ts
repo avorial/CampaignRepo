@@ -1,11 +1,12 @@
-import { parseWikiLinks, stripGmBlocks } from "@/lib/markdown";
-import { aliasMapFromPages, resolveTarget } from "@/lib/links";
 import type { Campaign, SearchDocument, WikiPage } from "@/lib/types";
 import { deleteSearchDocument, upsertSearchDocuments } from "@/lib/db";
-import { getStorageAdapter, type StorageAdapter } from "@/lib/storage";
-import { refreshPageCache } from "@/lib/page-cache";
+import { getStorageAdapter, isConflictError, type StorageAdapter } from "@/lib/storage";
+import { readPageCache, readRepositoryPages, refreshPageCacheFrom } from "@/lib/page-cache";
 import { buildRepositoryManifestFromSearchDocuments, repositoryManifestPath, serializeRepositoryManifest } from "@/lib/repository-manifest";
 import { executePendingJob, persistPendingJob } from "@/lib/pending-jobs";
+import { pageSearchDocuments } from "@/lib/search-documents";
+import { readListedText } from "@/lib/directory-text";
+import { gitBlobSha } from "@/lib/git-blob";
 
 type MediaMetadata = {
   alt?: string;
@@ -13,25 +14,14 @@ type MediaMetadata = {
   tags?: string[];
 };
 
-function withBacklinks(pages: WikiPage[]) {
-  const aliases = aliasMapFromPages(pages);
-  const backlinks = new Map<string, string[]>();
-  for (const page of pages) {
-    for (const link of page.outgoingLinks) {
-      const target = resolveTarget(aliases, link.target);
-      backlinks.set(target, [...(backlinks.get(target) || []), page.slug]);
-    }
-  }
-  return pages.map((page) => ({ ...page, backlinks: backlinks.get(page.slug) || [] }));
-}
-
 async function buildMediaSearchDocuments(storage: StorageAdapter, campaign: Campaign): Promise<SearchDocument[]> {
   const [entries, metadata] = await Promise.all([
     storage.listDirectory("wiki/media"),
     (async () => {
       try {
-        const file = await storage.getTextFile("wiki/media/media.json");
-        return JSON.parse(file.text || "{}") as Record<string, MediaMetadata>;
+        const entry = (await storage.listDirectoryTextFiles("wiki/media", ".json")).find((item) => item.name === "media.json");
+        const file = entry && await readListedText(storage, entry);
+        return JSON.parse(file?.text || "{}") as Record<string, MediaMetadata>;
       } catch {
         return {} as Record<string, MediaMetadata>;
       }
@@ -66,34 +56,6 @@ async function buildMediaSearchDocuments(storage: StorageAdapter, campaign: Camp
     });
 }
 
-export async function buildSearchDocuments(storage: StorageAdapter, campaign: Campaign): Promise<SearchDocument[]> {
-  const pages = (await refreshPageCache(storage, campaign)).pages;
-  const pageDocs = withBacklinks(pages).map((page) => ({
-    id: `${campaign.id}:${page.slug}`,
-    campaignId: campaign.id,
-    campaignName: campaign.name,
-    slug: page.slug,
-    title: page.frontmatter.name,
-    category: page.frontmatter.category,
-    summary: page.frontmatter.summary,
-    tags: page.frontmatter.tags,
-    aliases: page.frontmatter.aliases,
-    visibility: page.frontmatter.visibility,
-    approvalStatus: page.frontmatter.approvalStatus,
-    text: page.content,
-    playerText: stripGmBlocks(page.content),
-    links: page.outgoingLinks.map((link) => link.target),
-    playerLinks: parseWikiLinks(stripGmBlocks(page.content)).map((link) => link.target),
-    backlinks: page.backlinks,
-    keyLinks: page.frontmatter.keyLinks,
-    parent: page.frontmatter.parent,
-    cover: page.frontmatter.cover,
-    coverDisplay: page.frontmatter.coverDisplay
-  }));
-  const mediaDocs = await buildMediaSearchDocuments(storage, campaign);
-  return [...pageDocs, ...mediaDocs];
-}
-
 const SNAPSHOT_EXCERPT_LENGTH = 300;
 
 /**
@@ -113,20 +75,63 @@ export function leanSnapshotDocs(docs: SearchDocument[]): SearchDocument[] {
   }));
 }
 
-export async function rebuildSearchIndex(storage: StorageAdapter, campaign: Campaign) {
-  const docs = await buildSearchDocuments(storage, campaign);
-  // SQLite keeps the full bodies for live full-text search; the repo gets the
-  // lean, portable form.
+const searchIndexPath = "wiki/search/index.json";
+
+async function sameSearchIndex(files: StorageAdapter, text: string) {
+  const entry = (await files.listDirectory("wiki/search")).find((item) => item.name === "index.json");
+  if (!entry) return false;
+  return files.isLocal ? (await files.getTextFile(searchIndexPath)).text === text : entry.sha === gitBlobSha(text);
+}
+
+async function sameManifest(files: StorageAdapter, manifest: ReturnType<typeof buildRepositoryManifestFromSearchDocuments>) {
+  try {
+    const existing = JSON.parse((await files.getTextFile(repositoryManifestPath)).text);
+    return JSON.stringify({ ...existing, generatedAt: "" }) === JSON.stringify({ ...manifest, generatedAt: "" });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Bring live search up to date and return the index files that need writing.
+ *
+ * Live search covers the working copy, pending edits included. The committed
+ * files describe only what the repository will hold: its own pages plus any in
+ * `uploading`. Otherwise an edit that is later undone would stay in the index.
+ * Files that would not change are left out.
+ */
+export async function buildIndexUpdate(files: StorageAdapter, campaign: Campaign, uploading = new Map<string, WikiPage>()) {
+  await refreshPageCacheFrom(files, campaign);
+  const [media, listing] = await Promise.all([buildMediaSearchDocuments(files, campaign), files.listDirectoryTextFiles("wiki/pages")]);
+  // No awaits from here to the database write: a save in between would be lost.
+  const docs = [...pageSearchDocuments(campaign, readPageCache(campaign.id).pages), ...media];
   upsertSearchDocuments(campaign.id, docs);
-  const manifest = buildRepositoryManifestFromSearchDocuments(docs);
-  await storage.commitFiles(
-    [
-      { path: "wiki/search/index.json", content: JSON.stringify(leanSnapshotDocs(docs), null, 2) + "\n" },
-      { path: repositoryManifestPath, content: serializeRepositoryManifest(manifest) }
-    ],
-    "CampaignRepo: update repository index"
-  );
-  return docs;
+  const inRepository = new Set(listing.map((entry) => entry.name.replace(/\.md$/, "")));
+  const portable = [...pageSearchDocuments(campaign, readRepositoryPages(campaign.id, inRepository, uploading)), ...media];
+
+  const searchText = JSON.stringify(leanSnapshotDocs(portable), null, 2) + "\n";
+  const manifest = buildRepositoryManifestFromSearchDocuments(portable);
+  const changes: { path: string; content: string }[] = [];
+  if (!(await sameSearchIndex(files, searchText))) changes.push({ path: searchIndexPath, content: searchText });
+  // Both files describe the same pages, so a changed search index settles it.
+  if ((changes.length && !files.isLocal) || !(await sameManifest(files, manifest))) {
+    changes.push({ path: repositoryManifestPath, content: serializeRepositoryManifest(manifest) });
+  }
+  return { docs, changes };
+}
+
+export async function rebuildSearchIndex(storage: StorageAdapter, campaign: Campaign) {
+  for (let attempt = 0; ; attempt++) {
+    const { head, files } = await storage.snapshot();
+    const { docs, changes } = await buildIndexUpdate(files, campaign);
+    try {
+      if (changes.length) await storage.commitFiles(changes, "CampaignRepo: update repository index", head);
+      return docs;
+    } catch (error) {
+      // Somebody else committed meanwhile. Index the newer commit instead.
+      if (!isConflictError(error) || attempt >= 2) throw error;
+    }
+  }
 }
 
 export async function removePageFromSearchIndex(storage: StorageAdapter, campaign: Campaign, slug: string) {
@@ -161,5 +166,6 @@ export function scheduleSearchIndexRebuild(campaign: Campaign, delayMs = 15_000)
       await rebuildSearchIndex(storage, campaign);
     });
   }, delayMs);
+  timer.unref?.(); // The job is saved, so it must not hold up a shutdown.
   scheduledRebuilds.set(campaign.id, timer);
 }

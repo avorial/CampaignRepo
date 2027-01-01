@@ -13,7 +13,9 @@ The campaign's Markdown files are the truth. Indexes and caches made from them c
   - [`db.ts`](../lib/db.ts): accounts, roles, search and caches, in SQLite.
   - [`markdown.ts`](../lib/markdown.ts): parse pages, render them, strip GM content.
   - [`page-cache.ts`](../lib/page-cache.ts): the working copy of pages.
-  - [`sync-queue.ts`](../lib/sync-queue.ts): retry failed saves, detect conflicts.
+  - [`working-pages.ts`](../lib/working-pages.ts): read pages with saved edits laid over them.
+  - [`page-edits.ts`](../lib/page-edits.ts): change existing pages without losing a waiting edit.
+  - [`sync-queue.ts`](../lib/sync-queue.ts): the upload queue: batches, retries and conflicts.
   - [`search.ts`](../lib/search.ts): build the search index.
   - [`storage.ts`](../lib/storage.ts): read and write campaign files, through [`storage-local.ts`](../lib/storage-local.ts) for a folder or [`storage-github.ts`](../lib/storage-github.ts) for GitHub.
 - [`foundry/`](../foundry/): a Foundry VTT module that reuses `lib/markdown.ts`.
@@ -36,7 +38,7 @@ The campaign's Markdown files are the truth. Indexes and caches made from them c
 
 - Accounts: `users`, `sessions`, `api_tokens`, `user_ai_settings`, `app_settings`
 - Campaigns: `campaigns`, `campaign_memberships`, `campaign_invites`, `imports`
-- Pages: `campaign_page_cache`, `campaign_page_cache_state`, `search_index`, `pending_jobs`, `page_conflicts`
+- Pages: `campaign_page_cache`, `campaign_page_cache_state`, `search_index`, `pending_jobs`, `page_conflicts`, `work_leases`
 - Sharing: `public_sites`, `page_shares`, `fork_proposals`
 - Notices: `notifications`, `page_watches`
 
@@ -54,25 +56,37 @@ With `?body=1`, the route answers from SQLite and refreshes in the background, f
 
 If SQLite has no pages, or far fewer than the repository's index lists, the route answers from that index instead. If GitHub is unreachable, the local copy is served. Once ten or more pages are cached, a refresh that would remove more than half of them is refused, because it is more likely a bad read than a real deletion.
 
+The repository's indexes lag behind every save. Code that reads pages from them must go through [`working-pages.ts`](../lib/working-pages.ts), so a waiting edit counts everywhere and hiding a page takes effect at once.
+
+Listing a folder on GitHub returns names and versions but **no text** (`text: null`). Use [`directory-text.ts`](../lib/directory-text.ts) when you need the text. Treating `null` as an empty page has erased pages before.
+
 ## Saving a page
 
-For GitHub campaigns, the page and character sheet editors save changes to SQLite and queue an upload in the same transaction. The first changed page starts a 15-minute window. More edits join the batch without extending it. Reverting the batch before upload cancels it. A player editing a sheet still needs a live visibility check.
+For GitHub campaigns, changes to an existing page are saved to SQLite and an upload is queued in the same transaction. That covers the editors, reviews, relationships, bulk edits and MCP updates. The first changed page starts a 15-minute window. More edits join the batch without extending it. Reverting the batch before upload cancels it. A player editing a sheet still needs a live visibility check.
 
-[Sync](../lib/sync-queue.ts) compares each page with its original GitHub revision. Conflicting versions wait for review in Health. A missing file with a known base stays pending for recovery. Successful uploads schedule a separate index rebuild. Back up SQLite to protect unsynced work.
+[Sync](../lib/sync-queue.ts) then works from one GitHub commit:
 
-Local-folder edits write to disk first. New pages, bulk changes and MCP writes still go directly to storage.
+1. Compare each page's version with the one the edit was based on. A different or missing file becomes a conflict.
+2. Commit the other pages, together with any index file that changed. If the indexes can't be built, the pages still go up and a rebuild is queued.
+3. If the branch moved meanwhile, GitHub refuses the commit and sync starts again.
+
+Each page records the version it last sent, so an upload whose reply was lost is recognized instead of reported as a conflict. The committed indexes describe only what is in the repository. Back up SQLite to protect unsynced work.
+
+A conflict waits in `page_conflicts` until a GM chooses in Health. The choice is refused if GitHub has changed since they looked.
+
+Local-folder edits write to disk first. Page creation, imports, media, deletions and settings go directly to storage.
 
 ## Background work
 
-There is no separate worker. [Jobs](../lib/jobs.ts) are timers in the web process, backed by rows in `pending_jobs`. A row stays until its work succeeds (a sync that ends in a conflict counts, because a person has to settle it), with [retries](../lib/pending-jobs.ts) from five minutes up to an hour. After a restart, overdue jobs are picked up when someone next loads a page list.
+There is no separate worker. [Jobs](../lib/jobs.ts) are timers in the web process, backed by rows in `pending_jobs`. A row stays until its work succeeds (a sync that ends in a conflict counts, because a person has to settle it), with [retries](../lib/pending-jobs.ts) from five minutes up to an hour, or after GitHub's rate limit resets. [`instrumentation.ts`](../instrumentation.ts) starts a check when the server starts and every minute after. It runs overdue jobs and queues saved edits that have none.
 
-The app assumes one running process. Timers, duplicate-job protection and "who is editing" are all held in memory.
+Uploads and jobs take a short [lease](../lib/leases.ts) in SQLite, so two processes sharing the database don't do the same work. If one dies, its lease runs out within a minute. "Who is editing" is still held in memory, so it covers one process only.
 
 ## Who can see what
 
 Roles are owner, GM and player, per campaign. Global admins manage the server.
 
-A player sees a page only if it is both `visibility: players` and `approvalStatus: approved`. Check both fields on the server, then pass the page through `sanitizePlayerPage` in [`lib/public-site.ts`](../lib/public-site.ts), which prepares a page for players. Hiding content in the browser is not enough. Anyone can read the raw files in a public GitHub repository.
+A player sees a page only if it is both `visibility: players` and `approvalStatus: approved`. Check both fields on the server, then pass the page through `playerView` in [`lib/player-view.ts`](../lib/player-view.ts), which prepares a page for players. Hiding content in the browser is not enough. Anyone can read the raw files in a public GitHub repository.
 
 ## Rendering
 

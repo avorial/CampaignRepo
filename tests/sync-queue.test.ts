@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/search", () => ({ scheduleSearchIndexRebuild: vi.fn() }));
+vi.mock("@/lib/search", () => ({ scheduleSearchIndexRebuild: vi.fn(), buildIndexUpdate: vi.fn(async () => ({ docs: [], changes: [] })) }));
 
 import { countDirtyPages, flushCampaignSync, listPageConflicts, markPageDirty, resolvePageConflict } from "@/lib/sync-queue";
 import { readPageCache, refreshPageCache } from "@/lib/page-cache";
@@ -46,6 +46,7 @@ function makeStorage(files: Map<string, string>, overrides: Partial<StorageAdapt
     async listFileCommits() { return []; },
     async listRecentCommits() { return []; },
     async initializeRepo() {},
+    async snapshot() { return { files: this as StorageAdapter }; },
     ...overrides
   };
 }

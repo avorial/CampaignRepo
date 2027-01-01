@@ -5,6 +5,7 @@ import { canManageCampaign, createNotifications, getCampaign, getCampaignGmUserI
 import { getStorageAdapter, isConflictError, isNotFoundError } from "@/lib/storage";
 import { parsePage, serializePage, stripGmBlocks } from "@/lib/markdown";
 import { playerView } from "@/lib/player-view";
+import { pagesHeldFromPlayers } from "@/lib/working-pages";
 import { removePageFromSearchIndex, scheduleSearchIndexRebuild } from "@/lib/search";
 import { readPageCache, refreshPageCache, removePageFromCache, upsertPageInCache } from "@/lib/page-cache";
 import { findRepositoryManifestPage, removePageFromRepositoryManifest } from "@/lib/repository-manifest";
@@ -70,7 +71,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (playerSafeMode) {
     const groups = getMemberGroups(campaign.id, user.id);
     const visibleGroups = groups.length ? new Set(groups) : undefined;
-    const visible = playerView(page, visibleGroups);
+    const visible = pagesHeldFromPlayers(campaign.id).has(slug) ? null : playerView(page, visibleGroups);
     if (!visible) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     return NextResponse.json({ page: visible, canEditSheet: canEditCharacterSheet(page) });
   }

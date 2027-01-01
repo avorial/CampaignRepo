@@ -200,6 +200,8 @@ export class LocalFolderAdapter implements StorageAdapter {
     return [];
   }
 
+  async snapshot() { return { files: this }; }
+
   async initializeRepo(campaign: Campaign): Promise<void> {
     await this.ensureFile("README.md", repoReadme(campaign.name, campaign.gameType), "");
     await this.ensureFile("wiki/campaign.yaml", campaignYaml(campaign.name, campaign.gameType as GameType), "");

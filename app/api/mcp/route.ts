@@ -7,7 +7,10 @@ import { gameTypeFromTemplateDirName, templateDirName, categoryIds, defaultFront
 import { slugify } from "@/lib/slug";
 import { aliasMapFromPages, resolveTarget } from "@/lib/links";
 import { scheduleSearchIndexRebuild } from "@/lib/search";
-import { upsertPageInCache } from "@/lib/page-cache";
+import { refreshPageCache, upsertPageInCache } from "@/lib/page-cache";
+import { editPage, editPages } from "@/lib/page-edits";
+import { readListedText } from "@/lib/directory-text";
+import { pagesHeldFromPlayers, readCurrentPage, withWorkingPages } from "@/lib/working-pages";
 import { optimizeImageUpload } from "@/lib/media-optimize";
 import { getStorageAdapter, isNotFoundError, type StorageAdapter } from "@/lib/storage";
 import type { Campaign, CampaignGraphEdge, CampaignGraphNode, CampaignMedia, CampaignTimelineItem, Category, GameType, WikiPage, WikiTemplate } from "@/lib/types";
@@ -103,13 +106,8 @@ async function listMcpMedia(storage: StorageAdapter): Promise<CampaignMedia[]> {
 }
 
 async function buildMcpGraph(storage: StorageAdapter, campaign: Campaign) {
-  const files = await storage.listDirectoryTextFiles("wiki/pages");
-  const allPages = files.map((file) => {
-    const slug = file.name.replace(/\.md$/, "");
-    const raw = file.text ?? "";
-    const page = parsePage(slug, raw, file.sha);
-    return campaign.role === "player" ? sanitizePlayerPage(page) : page;
-  });
+  const current = (await refreshPageCache(storage, campaign)).pages;
+  const allPages = campaign.role === "player" ? withWorkingPages(campaign.id, current, "player").map((page) => sanitizePlayerPage(page)) : current;
   const pages = allPages.filter((page) => visibleForRole(page, campaign.role));
   const aliases = aliasMapFromPages(pages);
   const visibleSlugs = new Set(pages.map((page) => page.slug));
@@ -152,9 +150,8 @@ async function buildMcpGraph(storage: StorageAdapter, campaign: Campaign) {
   return { nodes, edges, timeline };
 }
 
-async function listMcpReviewPages(storage: StorageAdapter) {
-  const files = await storage.listDirectoryTextFiles("wiki/pages");
-  const pages = files.map((file) => parsePage(file.name.replace(/\.md$/, ""), file.text ?? "", file.sha));
+async function listMcpReviewPages(storage: StorageAdapter, campaign: Campaign) {
+  const pages = (await refreshPageCache(storage, campaign)).pages;
   return pages.filter((page) => page.frontmatter.approvalStatus !== "approved").map((page) => ({
     slug: page.slug,
     name: page.frontmatter.name,
@@ -279,9 +276,8 @@ export async function POST(req: Request) {
       const campaign = getCampaign(user.id, Number(args.campaignId));
       if (!campaign) throw new Error("Campaign not found");
       const storage = storageFor(campaign);
-      const file = await storage.getTextFile(`wiki/pages/${args.slug}.md`);
-      const page = parsePage(args.slug, file.text, file.sha);
-      if (!visibleForRole(page, campaign.role)) {
+      const page = await readCurrentPage(storage, campaign.id, String(args.slug));
+      if (!visibleForRole(page, campaign.role) || (campaign.role === "player" && pagesHeldFromPlayers(campaign.id).has(page.slug))) {
         throw new Error("Forbidden");
       }
       return toolResult(body.id, campaign.role === "player" ? sanitizePlayerPage(page) : page);
@@ -309,17 +305,23 @@ export async function POST(req: Request) {
       const input = Array.isArray(args.pages) ? args.pages : [];
       if (!input.length) throw new Error("pages must be a non-empty array");
       const slugs: string[] = [];
-      const files = input.map((p: any) => {
+      const taken = new Set((await storage.listDirectoryTextFiles("wiki/pages")).map((file) => file.name.toLowerCase()));
+      const existing: string[] = [];
+      const files = input.flatMap((p: any) => {
         const title = String(p?.name || "AI Draft");
         const slug = slugify(title) || "untitled";
+        // Creating must never replace a page, including one made earlier in this call.
+        if (taken.has(`${slug}.md`.toLowerCase())) { existing.push(slug); return []; }
+        taken.add(`${slug}.md`.toLowerCase());
         slugs.push(slug);
         const fm = { ...defaultFrontmatter(title, p?.category || "npc", "gm"), approvalStatus: "unapproved" as const, lastEditedBy: "AI via MCP" };
         const content = p?.content || starterBody(title, fm.category, campaign.gameType as any);
-        return { path: `wiki/pages/${slug}.md`, content: serializePage(fm, content) };
+        return [{ path: `wiki/pages/${slug}.md`, content: serializePage(fm, content) }];
       });
+      if (!files.length) throw new Error(`Every page already exists: ${existing.join(", ")}. Use propose_page_update to change them.`);
       const result = await storage.commitFiles(files, `CampaignRepo MCP: create ${files.length} unapproved pages`);
       scheduleSearchIndexRebuild(campaign);
-      return toolResult(body.id, { created: files.length, slugs, commit: result?.commit, approvalStatus: "unapproved" });
+      return toolResult(body.id, { created: files.length, slugs, existing, commit: result?.commit, approvalStatus: "unapproved" });
     }
     if (name === "update_pages") {
       const campaign = getCampaign(user.id, Number(args.campaignId));
@@ -328,21 +330,31 @@ export async function POST(req: Request) {
       const storage = storageFor(campaign);
       const updates = Array.isArray(args.updates) ? args.updates : [];
       if (!updates.length) throw new Error("updates must be a non-empty array");
-      const existing = await storage.listDirectoryTextFiles("wiki/pages");
-      const bySlug = new Map(existing.map((file) => [file.name.replace(/\.md$/, ""), file]));
-      const files: { path: string; content: string }[] = [];
-      const missing: string[] = [];
-      for (const update of updates) {
-        const slug = String(update?.slug || "");
-        const file = bySlug.get(slug);
-        if (!file) { missing.push(slug); continue; }
-        const page = parsePage(slug, file.text ?? "", file.sha);
+      const bySlug = new Map<string, any>(updates.map((update: any) => [String(update?.slug || ""), update]));
+      const changed = (page: WikiPage, update: any) => {
         const patch: Record<string, unknown> = { ...(update?.frontmatter || {}) };
         if (update?.category) { patch.category = update.category; patch.type = update.category; }
-        const fm = { ...page.frontmatter, ...patch, lastEditedBy: "AI via MCP" };
-        files.push({ path: `wiki/pages/${slug}.md`, content: serializePage(fm, page.content) });
+        return { frontmatter: { ...page.frontmatter, ...patch, lastEditedBy: "AI via MCP" }, content: page.content };
+      };
+      if (campaign.storageBackend === "github") {
+        const found = new Set<string>();
+        const result = await editPages(storage, campaign, (page) => {
+          const update = bySlug.get(page.slug);
+          if (!update) return null;
+          found.add(page.slug);
+          return changed(page, update);
+        });
+        return toolResult(body.id, { updated: result.updated.length, missing: [...bySlug.keys()].filter((slug) => !found.has(slug)), conflicts: result.conflicts, syncPending: result.syncPending });
       }
-      const result = files.length ? await storage.commitFiles(files, `CampaignRepo MCP: update ${files.length} pages`) : null;
+      const listed = (await storage.listDirectoryTextFiles("wiki/pages")).filter((file) => bySlug.has(file.name.replace(/\.md$/, "")));
+      const files = await Promise.all(listed.map(async (entry) => {
+        const file = await readListedText(storage, entry);
+        const slug = file.name.replace(/\.md$/, "");
+        const next = changed(parsePage(slug, file.text, file.sha), bySlug.get(slug));
+        return { path: file.path, slug, content: serializePage(next.frontmatter, next.content) };
+      }));
+      const missing = [...bySlug.keys()].filter((slug) => !files.some((file) => file.slug === slug));
+      const result = files.length ? await storage.commitFiles(files.map(({ path, content }) => ({ path, content })), `CampaignRepo MCP: update ${files.length} pages`) : null;
       scheduleSearchIndexRebuild(campaign);
       return toolResult(body.id, { updated: files.length, missing, commit: result?.commit });
     }
@@ -351,14 +363,11 @@ export async function POST(req: Request) {
       if (!campaign) throw new Error("Campaign not found");
       if (!canManageCampaign(user.id, campaign.id)) throw new Error("Forbidden");
       const storage = storageFor(campaign);
-      const current = await storage.getTextFile(`wiki/pages/${args.slug}.md`);
-      const page = parsePage(args.slug, current.text, current.sha);
-      const fm = { ...page.frontmatter, ...(args.frontmatter || {}), approvalStatus: "unapproved" as const, lastEditedBy: "AI via MCP" };
-      const pageText = serializePage(fm, args.content || page.content);
-      const saved = await storage.putFile(`wiki/pages/${args.slug}.md`, pageText, `CampaignRepo MCP: propose update ${fm.name}`, current.sha);
-      upsertPageInCache(campaign.id, parsePage(args.slug, pageText, saved?.sha));
-      scheduleSearchIndexRebuild(campaign);
-      return toolResult(body.id, { ok: true, approvalStatus: "unapproved" });
+      const { syncPending } = await editPage(storage, campaign, String(args.slug), (page) => ({
+        frontmatter: { ...page.frontmatter, ...(args.frontmatter || {}), approvalStatus: "unapproved" as const, lastEditedBy: "AI via MCP" },
+        content: args.content || page.content
+      }), `CampaignRepo MCP: propose update ${args.slug}`);
+      return toolResult(body.id, { ok: true, approvalStatus: "unapproved", syncPending });
     }
     if (name === "list_templates") {
       const campaign = getCampaign(user.id, Number(args.campaignId));
@@ -429,7 +438,7 @@ export async function POST(req: Request) {
       const campaign = getCampaign(user.id, Number(args.campaignId));
       if (!campaign) throw new Error("Campaign not found");
       requireManage(user.id, campaign);
-      return toolResult(body.id, await listMcpReviewPages(storageFor(campaign)));
+      return toolResult(body.id, await listMcpReviewPages(storageFor(campaign), campaign));
     }
     if (name === "review_page") {
       const campaign = getCampaign(user.id, Number(args.campaignId));
@@ -437,14 +446,11 @@ export async function POST(req: Request) {
       requireManage(user.id, campaign);
       const storage = storageFor(campaign);
       const decision = args.decision === "rejected" ? "rejected" : "approved";
-      const current = await storage.getTextFile(`wiki/pages/${args.slug}.md`);
-      const page = parsePage(args.slug, current.text, current.sha);
-      const frontmatter = { ...page.frontmatter, approvalStatus: decision as "approved" | "rejected", lastEditedBy: "GM review via MCP" };
-      const pageText = serializePage(frontmatter, page.content);
-      const saved = await storage.putFile(`wiki/pages/${args.slug}.md`, pageText, `CampaignRepo MCP: ${decision} ${frontmatter.name}`, current.sha);
-      upsertPageInCache(campaign.id, parsePage(args.slug, pageText, saved?.sha));
-      scheduleSearchIndexRebuild(campaign);
-      return toolResult(body.id, { ok: true, approvalStatus: decision });
+      const { syncPending } = await editPage(storage, campaign, String(args.slug), (page) => ({
+        frontmatter: { ...page.frontmatter, approvalStatus: decision as "approved" | "rejected", lastEditedBy: "GM review via MCP" },
+        content: page.content
+      }), `CampaignRepo MCP: ${decision} ${args.slug}`);
+      return toolResult(body.id, { ok: true, approvalStatus: decision, syncPending });
     }
     if (name === "get_repo_setup_instructions") {
       const campaign = getCampaign(user.id, Number(args.campaignId));

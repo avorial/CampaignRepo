@@ -7,8 +7,9 @@ import { notFound } from "next/navigation";
 import { getPageShare, getCampaignByIdPublic } from "@/lib/db";
 import { loadCampaignTheme } from "@/lib/public-site";
 import { getStorageAdapter } from "@/lib/storage";
-import { mediaSrc, parsePage, renderMarkdown, stripGmBlocks } from "@/lib/markdown";
+import { renderMarkdown, stripGmBlocks } from "@/lib/markdown";
 import { parseQuest } from "@/lib/quests";
+import { readCurrentPage } from "@/lib/working-pages";
 import { themeToCssVars } from "@/lib/theme";
 import Logo from "@/app/components/logo";
 
@@ -28,11 +29,10 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
       const quest = parseQuest(share.slug, file.text, file.sha);
       return { title: `${quest.frontmatter.title} — ${campaign.name}` };
     }
-    const file = await storage.getTextFile(`wiki/pages/${share.slug}.md`);
-    const page = parsePage(share.slug, file.text, file.sha);
+    const page = await readCurrentPage(storage, campaign.id, share.slug);
     return {
       title: `${page.frontmatter.name} — ${campaign.name}`,
-      description: page.frontmatter.summary || undefined
+      description: stripGmBlocks(page.frontmatter.summary || "") || undefined
     };
   } catch {
     return { title: campaign.name };
@@ -134,8 +134,7 @@ export default async function PageShareRoute({ params }: { params: Promise<{ tok
   let pageCategory = "";
 
   try {
-    const file = await storage.getTextFile(`wiki/pages/${share.slug}.md`);
-    const page = parsePage(share.slug, file.text, file.sha);
+    const page = await readCurrentPage(storage, campaign.id, share.slug);
 
     pageName = page.frontmatter.name;
     pageSummary = stripGmBlocks(page.frontmatter.summary || "");
