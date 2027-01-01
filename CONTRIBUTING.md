@@ -2,6 +2,8 @@
 
 How to set up CampaignRepo, change it and check your change. The [README](README.md) covers what the app does and how to run it for real. [docs/architecture.md](docs/architecture.md) explains how it fits together, and [docs/decisions.md](docs/decisions.md) explains why.
 
+Open an issue before starting work, except for small documentation or typo fixes. Link the issue in your pull request. AI-assisted contributions are welcome. Explain the changes, include relevant tests and have a person review the result.
+
 ## Node version
 
 Use Node 22.13 or later in the 22 line. Node 20.19 or later in the 20 line also works.
@@ -80,7 +82,7 @@ Don't edit these by hand. Change the source and run the command.
 | `foundry/campaignrepo-bridge/styles/wiki.css` | `app/globals.css` | `npm run build:foundry` |
 | `foundry/campaignrepo-bridge.zip` | `foundry/campaignrepo-bridge/` | `npm run build:foundry` |
 
-For template packs, change the script, not the JSON, and check the diff after running it. The JSON has a `## Player Notes` heading in The King in Yellow's character sheet that the script doesn't, so put that heading back. [docs/game-systems.md](docs/game-systems.md) has more.
+For template packs, change the script, not the JSON, and check the diff after running it. [docs/game-systems.md](docs/game-systems.md) has more.
 
 When a change affects the Foundry module, raise `version` in [module.json](foundry/campaignrepo-bridge/module.json) so Foundry offers the update. The [module's README](foundry/campaignrepo-bridge/README.md) has more.
 
@@ -92,7 +94,7 @@ One rule applies to every feature: it stores its state in the campaign folder as
 
 ## Docs
 
-Change the docs in the same pull request as the code. Tests fail when an MCP tool, game system, database table or setting is missing from them. A new environment variable goes in the Configuration table in the README.
+Update affected docs in the same pull request when behavior, APIs, architecture, settings or supported systems change. Internal refactors need no unrelated edits. Tests fail when an MCP tool, game system, database table or setting is missing from them. A new environment variable goes in the Configuration table in the README.
 
 - [docs/architecture.md](docs/architecture.md): how the parts fit and where a change goes
 - [docs/api.md](docs/api.md): MCP and HTTP

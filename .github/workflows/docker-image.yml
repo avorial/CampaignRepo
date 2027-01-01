@@ -17,7 +17,12 @@ env:
   IMAGE_NAME: ghcr.io/avorial/campaignrepo
 
 jobs:
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yml
   build-and-push:
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository

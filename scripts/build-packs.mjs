@@ -384,6 +384,8 @@ ${kingYellowGeneralAbilityRows()}
 </aside>
 </div>
 
+## Player Notes
+
 :::gm
 ## GM Notes
 
@@ -967,145 +969,6 @@ Where we left off and tonight's hook.
 
 Setups and consequences.
 :::`, { summary: "Recap layout for a play session; fill in eventDate for the timeline.", eventDate: "" })
-  ],
-
-  "World of Darkness": [
-    genericCharacterSheet("World of Darkness"),
-    t("vampire", "Vampire", "character", ["pc", "vampire"], `
-# Vampire
-
-![portrait](/wiki/media/REPLACE.jpg)
-*Clan • Generation • Sire*
-
-**Clan:**
-**Generation:**
-**Sire:** [[NPC]]
-**Predator Type:**
-**Humanity:**
-
-## Disciplines
-
-- Discipline • dots
-
-## Mask & Mien
-
-How they pass among mortals, and what they truly are.
-
-## Touchstones & Convictions
-
-- A touchstone and the conviction it anchors.
-
-:::gm
-## GM Notes
-
-The Beast's triggers and looming hooks.
-:::`),
-    t("mortal", "Mortal NPC", "npc", ["npc", "mortal"], `
-# Mortal NPC
-
-![portrait](/wiki/media/REPLACE.jpg)
-*Role • Connection*
-
-**Occupation:**
-**Connection:** [[Vampire]] / [[Coterie]]
-
-## Public Face
-
-How they present and what they offer.
-
-:::gm
-## GM Truth
-
-What they know, suspect, or are being used for.
-:::`),
-    t("domain", "Domain", "location", ["location", "domain"], `
-# Domain
-
-![view](/wiki/media/REPLACE.png)
-*Regent • Status*
-
-**Regent / Prince:** [[Vampire]]
-**Territory:**
-
-## Overview
-
-The feeding grounds, hot spots, and rules of the night here.
-
-## Hot Spots
-
-- A location, with a hook.
-
-:::gm
-## GM Truth
-
-Hidden hazards and contested ground.
-:::`),
-    t("coterie", "Coterie", "npc", ["faction", "coterie"], `
-# Coterie
-
-![symbol](/wiki/media/REPLACE.png)
-*Type • Domain*
-
-**Type:** pack / cabal / faction
-**Domain:** [[Domain]]
-**Members:** [[Vampire]]
-
-## Purpose
-
-What binds them and what they pursue.
-
-## Standing
-
-- Allies and rivals among the Kindred.
-
-:::gm
-## GM Truth
-
-Fractures, betrayals, and secret deals.
-:::`),
-    t("story", "Story / Session", "event", ["session", "story"], `
-# Story / Session
-
-**Chronicle:**
-**Present:** [[Vampire]], [[Vampire]]
-
-## Recap
-
-Where we left off and tonight's hook.
-
-## Scenes
-
-1. **Scene** — what happened.
-
-## Consequences
-
-- Humanity tests, boons owed, Masquerade risks.
-
-:::gm
-## GM Notes
-
-Threads tightening behind the scenes.
-:::`, { summary: "Recap layout for a chronicle session; fill in eventDate for the timeline.", eventDate: "" }),
-    t("rumor", "Rumor", "event", ["rumor"], `
-# Rumor
-
-**Heard in:** [[Domain]]
-**Subject:** [[Vampire]] / [[Coterie]]
-**Reliability:** Elysium gossip / single source / firsthand
-
-## The Word
-
-What the Kindred are whispering.
-
-## Where It Leads
-
-- A contact or place to press for more.
-
-:::gm
-## The Truth
-
-Who planted it and what it conceals.
-:::`, { eventDate: "" })
   ],
 
   Traveller: [

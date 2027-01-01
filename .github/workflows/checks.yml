@@ -1,0 +1,28 @@
+name: Campaign checks
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [campaign-guardrails]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: node scripts/build-packs.mjs
+      - run: npm run build:foundry
+      - run: git diff --exit-code -- lib/template-packs.json foundry/
+      - run: docker build -t campaignrepo:check .

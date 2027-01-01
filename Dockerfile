@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- Builder: install deps (incl. native better-sqlite3) and build standalone ---
-FROM node:20-bookworm-slim AS builder
+FROM node:24-bookworm-slim AS builder
 WORKDIR /app
 
 # Toolchain in case better-sqlite3 compiles from source (no prebuilt for the arch).
@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/app/.next/cache \
     CAMPAIGNREPO_DB=:memory: npm run build
 
 # --- Runner: minimal image running the Next standalone server ---
-FROM node:20-bookworm-slim AS runner
+FROM node:24-bookworm-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
