@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/auth";
 import { canManageCampaign, getCampaign, getMemberGroups } from "@/lib/db";
 import { getStorageAdapter, isConflictError } from "@/lib/storage";
 import { parsePage, serializePage } from "@/lib/markdown";
-import { sanitizePlayerPage } from "@/lib/public-site";
+import { playerView } from "@/lib/player-view";
 import { defaultFrontmatter, starterBody } from "@/lib/templates";
 import { slugify } from "@/lib/slug";
 import { scheduleSearchIndexRebuild } from "@/lib/search";
@@ -124,9 +124,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     ? (() => {
         const groups = getMemberGroups(campaign.id, user.id);
         const visibleGroups = groups.length ? new Set(groups) : undefined;
-        return pages
-          .filter((page) => page.frontmatter.visibility === "players" && page.frontmatter.approvalStatus === "approved")
-          .map((page) => sanitizePlayerPage(page, visibleGroups));
+        return pages.flatMap(page => playerView(page, visibleGroups) ?? []);
       })()
     : pages;
   // GMs see per-page sync state so unsynced/conflicted pages can be badged.

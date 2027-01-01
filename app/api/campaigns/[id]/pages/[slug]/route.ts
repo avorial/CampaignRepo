@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/auth";
 import { canManageCampaign, createNotifications, getCampaign, getCampaignGmUserIds, getCampaignMemberUsers, getMemberGroups, getPageWatcherUserIds, getUserIdByEmail } from "@/lib/db";
 import { getStorageAdapter, isConflictError, isNotFoundError } from "@/lib/storage";
 import { parsePage, serializePage, stripGmBlocks } from "@/lib/markdown";
-import { sanitizePlayerPage } from "@/lib/public-site";
+import { playerView } from "@/lib/player-view";
 import { removePageFromSearchIndex, scheduleSearchIndexRebuild } from "@/lib/search";
 import { readPageCache, refreshPageCache, removePageFromCache, upsertPageInCache } from "@/lib/page-cache";
 import { findRepositoryManifestPage, removePageFromRepositoryManifest } from "@/lib/repository-manifest";
@@ -67,13 +67,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (!page) return NextResponse.json({ error: "Page not found.", missing: true }, { status: 404 });
   const mode = new URL(req.url).searchParams.get("mode");
   const playerSafeMode = campaign.role === "player" || mode === "player";
-  if (playerSafeMode && (page.frontmatter.visibility !== "players" || page.frontmatter.approvalStatus !== "approved")) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
   if (playerSafeMode) {
     const groups = getMemberGroups(campaign.id, user.id);
     const visibleGroups = groups.length ? new Set(groups) : undefined;
-    return NextResponse.json({ page: sanitizePlayerPage(page, visibleGroups), canEditSheet: canEditCharacterSheet(page) });
+    const visible = playerView(page, visibleGroups);
+    if (!visible) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    return NextResponse.json({ page: visible, canEditSheet: canEditCharacterSheet(page) });
   }
   return NextResponse.json({ page });
 }

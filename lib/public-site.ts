@@ -2,30 +2,13 @@ import YAML from "yaml";
 import type { Campaign, SearchDocument, WikiPage } from "@/lib/types";
 import { themePresetForGame, categoryPresetForGame } from "@/lib/game-pack-branding";
 import { getStorageAdapter, type StorageAdapter } from "@/lib/storage";
-import { normalizeFrontmatter, parsePage, parseWikiLinks, serializePage, stripGmBlocks } from "@/lib/markdown";
+import { normalizeFrontmatter, parsePage, stripGmBlocks } from "@/lib/markdown";
 import { parseQuest, type Quest } from "@/lib/quests";
 import { sanitizeTheme, type CampaignTheme } from "@/lib/theme";
 import { readRepositoryManifestSnapshot } from "@/lib/repository-manifest";
 
-/** Strip GM-only content and internal import metadata from a page before it leaves the server. */
-export function sanitizePlayerPage(page: WikiPage, visibleGroups?: Set<string>): WikiPage {
-  const content = stripGmBlocks(page.content, visibleGroups);
-  const frontmatter = {
-    ...page.frontmatter,
-    summary: stripGmBlocks(page.frontmatter.summary || "", visibleGroups),
-    sourceImport: undefined,
-    sheetEditors: undefined,
-    relationships: page.frontmatter.relationships?.filter((relationship) => !relationship.hidden)
-  };
-  return {
-    ...page,
-    content,
-    raw: page.raw ? serializePage(frontmatter, content) : "",
-    outgoingLinks: page.content ? parseWikiLinks(content) : page.playerOutgoingLinks || [],
-    backlinks: [],
-    frontmatter
-  };
-}
+import { canPlayerRead, sanitizePlayerPage } from "@/lib/player-view";
+export { sanitizePlayerPage } from "@/lib/player-view";
 
 function publicPageFromSearchDocument(doc: SearchDocument): WikiPage | null {
   if (!doc.slug || doc.category === "media" || doc.slug.startsWith("media/")) return null;
@@ -76,7 +59,7 @@ async function loadPublicPagesFromManifest(storage: StorageAdapter): Promise<Wik
   try {
     const snapshot = await readRepositoryManifestSnapshot(storage);
     const pages = snapshot.pages
-      .filter((page) => page.frontmatter.visibility === "players" && page.frontmatter.approvalStatus === "approved")
+      .filter(canPlayerRead)
       .map((page) => sanitizePlayerPage(page));
     if (!pages.length) return null;
     return pages.sort((a, b) => a.frontmatter.name.localeCompare(b.frontmatter.name));
@@ -108,7 +91,7 @@ export async function loadPublicPages(campaign: Campaign, userToken?: string | n
       })
   );
   return pages
-    .filter((page) => page.frontmatter.visibility === "players" && page.frontmatter.approvalStatus === "approved")
+    .filter(canPlayerRead)
     .map((page) => sanitizePlayerPage(page))
     .sort((a, b) => a.frontmatter.name.localeCompare(b.frontmatter.name));
 }

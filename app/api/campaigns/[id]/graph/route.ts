@@ -1,18 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { getCampaign } from "@/lib/db";
-import { sanitizePlayerPage } from "@/lib/public-site";
+import { sanitizePlayerPage, visibleForRole } from "@/lib/player-view";
 import { aliasMapFromPages, resolveTarget } from "@/lib/links";
 import { readPageCache, readSearchIndexPageSnapshot, refreshPageCache } from "@/lib/page-cache";
 import { getStorageAdapter } from "@/lib/storage";
 import type { CampaignFamilyTree, CampaignGraphEdge, CampaignGraphNode, CampaignTimelineItem, WikiPage } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-
-function visibleForRole(page: WikiPage, role?: string) {
-  if (role !== "player") return true;
-  return page.frontmatter.visibility === "players" && page.frontmatter.approvalStatus === "approved";
-}
 
 function graphImageSrc(campaignId: number, raw?: unknown) {
   if (!raw || typeof raw !== "string") return undefined;

@@ -2,7 +2,7 @@
 import { requireApiUser } from "@/lib/auth";
 import { canManageCampaign, getCampaign, listCampaigns, searchDocs } from "@/lib/db";
 import { parsePage, serializePage, stripGmBlocks } from "@/lib/markdown";
-import { sanitizePlayerPage } from "@/lib/public-site";
+import { sanitizePlayerPage, visibleForRole } from "@/lib/player-view";
 import { gameTypeFromTemplateDirName, templateDirName, categoryIds, defaultFrontmatter, gameTypes, starterBody } from "@/lib/templates";
 import { slugify } from "@/lib/slug";
 import { aliasMapFromPages, resolveTarget } from "@/lib/links";
@@ -37,11 +37,6 @@ function toolResult(id: RpcRequest["id"], data: unknown) {
 
 function requireManage(userId: number, campaign: Campaign) {
   if (!canManageCampaign(userId, campaign.id)) throw new Error("Forbidden");
-}
-
-function visibleForRole(page: WikiPage, role?: string) {
-  if (role !== "player") return true;
-  return page.frontmatter.visibility === "players" && page.frontmatter.approvalStatus === "approved";
 }
 
 function mediaType(name: string): CampaignMedia["mediaType"] {
@@ -286,7 +281,7 @@ export async function POST(req: Request) {
       const storage = storageFor(campaign);
       const file = await storage.getTextFile(`wiki/pages/${args.slug}.md`);
       const page = parsePage(args.slug, file.text, file.sha);
-      if (campaign.role === "player" && (page.frontmatter.visibility !== "players" || page.frontmatter.approvalStatus !== "approved")) {
+      if (!visibleForRole(page, campaign.role)) {
         throw new Error("Forbidden");
       }
       return toolResult(body.id, campaign.role === "player" ? sanitizePlayerPage(page) : page);
