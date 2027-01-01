@@ -5,7 +5,7 @@ import { canManageCampaign, createNotifications, getCampaign, getCampaignGmUserI
 import { getStorageAdapter, isConflictError } from "@/lib/storage";
 import { parsePage, serializePage } from "@/lib/markdown";
 import { readPageCache, upsertPageInCache } from "@/lib/page-cache";
-import { listDirtySlugs, markPageDirty, scheduleCampaignSync } from "@/lib/sync-queue";
+import { queuePageEdit, listDirtySlugs, markPageDirty, scheduleCampaignSync } from "@/lib/sync-queue";
 import { scheduleSearchIndexRebuild } from "@/lib/search";
 import { canEditCharacterSheet, mergeSheetContent, sheetEditVersion, splitSheetContent } from "@/lib/sheet-editing";
 import type { Campaign, WikiPage, WikiPageFrontmatter } from "@/lib/types";
@@ -22,7 +22,11 @@ const propertiesSchema = z.object({
 }).strict();
 const inputSchema = z.object({ version: z.string().length(64), segments: z.array(z.string()).min(1).max(200), properties: propertiesSchema.optional() }).strict();
 
-async function currentSheet(storage: StorageAdapter, campaign: Campaign, slug: string) {
+async function currentSheet(storage: StorageAdapter, campaign: Campaign, slug: string, manager: boolean) {
+  if (manager && campaign.storageBackend === "github") {
+    const cached = readPageCache(campaign.id).pages.find(page => page.slug === slug);
+    if (cached?.raw && cached.sha) return { page: cached, authority: cached };
+  }
   const file = await storage.getTextFile(`wiki/pages/${slug}.md`);
   const authority = parsePage(slug, file.text, file.sha);
   if (listDirtySlugs(campaign.id).includes(slug)) {
@@ -41,7 +45,7 @@ export async function GET(_req: Request, { params }: Context) {
   const storage = getStorageAdapter(campaign);
   if (!storage) return NextResponse.json({ error: "Storage unavailable" }, { status: 503 });
   try {
-    const { page, authority } = await currentSheet(storage, campaign, slug);
+    const { page, authority } = await currentSheet(storage, campaign, slug, canManageCampaign(user.id, campaign.id));
     if (!(canEditCharacterSheet(page) && canEditCharacterSheet(authority)) && !canManageCampaign(user.id, campaign.id)) return NextResponse.json({ error: "Players can edit only approved, player-visible character sheets." }, { status: 403 });
     if (page.frontmatter.category !== "character") return NextResponse.json({ error: "Not a character sheet" }, { status: 403 });
     const { sheet, inventory, abilities, resources, customProps } = page.frontmatter;
@@ -63,7 +67,7 @@ export async function PUT(req: Request, { params }: Context) {
   if (!storage) return NextResponse.json({ error: "Storage unavailable" }, { status: 503 });
   let page: WikiPage;
   let authority: WikiPage;
-  try { ({ page, authority } = await currentSheet(storage, campaign, slug)); }
+  try { ({ page, authority } = await currentSheet(storage, campaign, slug, canManageCampaign(user.id, campaign.id))); }
   catch { return NextResponse.json({ error: "Could not load the current sheet. Your draft has not been saved." }, { status: 503 }); }
   if (!(canEditCharacterSheet(page) && canEditCharacterSheet(authority)) && !canManageCampaign(user.id, campaign.id)) return NextResponse.json({ error: "Players can edit only approved, player-visible character sheets." }, { status: 403 });
   if (page.frontmatter.category !== "character") return NextResponse.json({ error: "Not a character sheet" }, { status: 403 });
@@ -73,6 +77,12 @@ export async function PUT(req: Request, { params }: Context) {
   catch { return NextResponse.json({ error: "Invalid sheet sections. Protected directives may only be edited by a GM." }, { status: 400 }); }
   const frontmatter = { ...page.frontmatter, ...parsed.data.properties, lastEditedBy: user.name } as WikiPageFrontmatter;
   const raw = serializePage(frontmatter, content);
+  if (campaign.storageBackend === "github") {
+    const queued = queuePageEdit(campaign, slug, raw, page.sha);
+    if (!queued) return NextResponse.json({ error: "Reload the sheet and check for sync conflicts before saving." }, { status: 409 });
+    if (!queued.unchanged) notifyGms(campaign, user, slug, page);
+    return NextResponse.json({ ok: true, syncPending: queued.pending, version: sheetEditVersion(queued.page) });
+  }
   let sha: string | undefined;
   try {
     const saved = await storage.putFile(`wiki/pages/${slug}.md`, raw, `CampaignRepo: ${user.name} updated character sheet ${page.frontmatter.name}`, page.sha);
@@ -84,9 +94,13 @@ export async function PUT(req: Request, { params }: Context) {
     return NextResponse.json({ ok: true, syncPending: true, version: sheetEditVersion(parsePage(slug, raw, page.sha)) });
   }
   const updated = parsePage(slug, raw, sha);
-  upsertPageInCache(campaign.id, updated);
+  upsertPageInCache(campaign.id, updated, true);
   scheduleSearchIndexRebuild(campaign);
+  notifyGms(campaign, user, slug, page);
+  return NextResponse.json({ ok: true, version: sheetEditVersion(updated) });
+}
+
+function notifyGms(campaign: Campaign, user: { id: number; name: string }, slug: string, page: WikiPage) {
   const recipients = getCampaignGmUserIds(campaign.id).filter(id => id !== user.id);
   if (recipients.length) createNotifications(recipients, campaign.id, "page_changed", `Character sheet updated: ${page.frontmatter.name}`, `${user.name} updated ${page.frontmatter.name} in ${campaign.name}.`, `/campaigns/${campaign.id}/pages/${slug}`);
-  return NextResponse.json({ ok: true, version: sheetEditVersion(updated) });
 }

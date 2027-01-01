@@ -51,8 +51,8 @@ export class GitHubAdapter implements StorageAdapter {
     clearRepositoryTreeCache(this.campaign);
   }
 
-  async commitFiles(files: CommitFile[], message: string) {
-    const result = await commitFiles(this.token, this.campaign, files, message);
+  async commitFiles(files: CommitFile[], message: string, expectedHead?: string) {
+    const result = await commitFiles(this.token, this.campaign, files, message, expectedHead);
     clearRepositoryTreeCache(this.campaign);
     return result;
   }

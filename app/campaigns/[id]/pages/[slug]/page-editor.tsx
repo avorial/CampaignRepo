@@ -447,7 +447,7 @@ export default function PageEditor({ campaign, slug, categories }: { campaign: C
   async function savePage(finish = false) {
     if (isSaving) return;
     setIsSaving(true);
-    setMessage("Saving commit to GitHub...");
+    setMessage("Saving page...");
     try {
       const res = await fetch(`/api/campaigns/${campaign.id}/pages/${slug}`, {
         method: "PUT",
@@ -457,13 +457,13 @@ export default function PageEditor({ campaign, slug, categories }: { campaign: C
       if (res.ok) {
         setConflictPage(null);
         setPage((current) => (current ? { ...current, sha: data.sha || current.sha } : current));
-        setMessage(data.syncPending ? data.message || "Saved locally — Git sync failed and will retry." : finish ? "Saved and finished." : "Saved. Keep working when ready.");
+        setMessage(data.message || (finish ? "Saved and finished." : "Saved. Keep working when ready."));
         if (finish) setIsEditing(false);
         return;
       }
       if (res.status === 409 && data.latest) {
         setConflictPage(data.latest);
-        setMessage(data.error || "This page has a GitHub conflict.");
+        setMessage(data.error || "This page has a conflicting edit.");
         return;
       }
       setMessage(data.error || "Save failed.");
@@ -503,7 +503,7 @@ export default function PageEditor({ campaign, slug, categories }: { campaign: C
     if (!conflictPage) return;
     applyPage(conflictPage);
     setConflictPage(null);
-    setMessage("Loaded the latest GitHub version.");
+    setMessage("Loaded the latest saved version.");
   }
 
   function updateField(field: string, value: unknown) {
@@ -1367,7 +1367,7 @@ notes: ""
                             setIsEditing(true);
                             setShowHistory(false);
                             setMode("gm");
-                            setMessage(`Restored to ${c.sha.slice(0, 7)} — review and save to commit.`);
+                            setMessage(`Restored to ${c.sha.slice(0, 7)} — review and save to queue the change.`);
                           } catch { setMessage("Failed to load historical version."); }
                           finally { setRestoringSha(null); }
                         }}
@@ -1949,7 +1949,7 @@ notes: ""
         )}
         {conflictPage && (
           <div className="conflict-banner">
-            <span>This page changed on GitHub after you opened it.</span>
+            <span>Check the latest saved version before continuing.</span>
             <button type="button" className="secondary" onClick={reloadConflict}>Load latest</button>
           </div>
         )}

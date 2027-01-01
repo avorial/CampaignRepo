@@ -34,7 +34,7 @@ failure paths before adding more product surfaces:
    are still separate future work.
 2. **Conflict review and remote deletions - M.** Show local/remote text before
    whole-page resolution. Treat a remote deletion of a previously synced dirty
-   page as a conflict rather than silently recreating it. A true three-way
+   page as a conflict instead of leaving it pending for manual recovery. A true three-way
    merge needs the base text retained, not just a base SHA. Regenerate indexes
    after either resolution choice, with tests for changed and deleted pages.
 3. **Working-copy consistency - M.** Finish moving organize, review, and public
@@ -181,10 +181,9 @@ Tests:
 
 ### R3. DB Working Copy for Live Editing - L - core shipped
 
-Shipped: the page cache is now a true working copy. Rows carry `dirty`,
-`lastSyncedSha`, and `lastSyncError`; a save that cannot reach Git lands in the
-working copy as dirty and the editor reports "saved locally — Git sync failed
-and will retry" instead of losing the edit. Dirty rows survive full cache
+Existing GitHub page and sheet edits now save to SQLite before upload. Player
+sheet edits still check current visibility against storage. A missing remote
+file with a known base stays pending for recovery. Dirty rows survive full cache
 refreshes and Repair (local edits outrank the remote copy until synced or
 resolved), and reads already serve the cache first with the 5-minute remote
 window. Page lists expose dirty/conflict state and the workspace navigation
@@ -236,8 +235,10 @@ Shipped: `lib/sync-queue.ts` flushes every dirty page in one commit
 Commit failure keeps all dirty flags and records the error per row; success
 clears flags and schedules the index rebuild. Sync Now lives in the Health
 center, the campaign Settings Maintenance menu, and
-`POST /api/campaigns/[id]/sync` (API-token capable). Failed local saves schedule
-a 60-second background retry. Health shows the dirty count.
+`POST /api/campaigns/[id]/sync` (API-token capable). GitHub editor saves schedule a
+batched upload 15 minutes after the first pending change. Later edits join
+the batch without resetting the timer. Unchanged saves and fully reverted
+batches need no upload. Health shows the dirty count.
 
 Sync/rebuild schedules are shadowed in SQLite `pending_jobs`, and page-list
 requests trigger a throttled overdue-job sweep. Pending rows remain until

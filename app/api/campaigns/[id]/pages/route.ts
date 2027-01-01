@@ -117,7 +117,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     snapshot = cached;
   }
   if (includeBodies && !waitForRefresh) refreshPageCacheInBackground(storage, campaign);
-  const pages = snapshot.pages;
+  const pending = campaign.storageBackend === "github" ? new Set(listDirtySlugs(campaign.id)) : new Set<string>();
+  const pages = pending.size
+    ? [...snapshot.pages.filter(page => !pending.has(page.slug)), ...readPageCache(campaign.id).pages.filter(page => pending.has(page.slug))]
+    : snapshot.pages;
   const mode = url.searchParams.get("mode");
   const isPlayerMode = campaign.role === "player" || mode === "player";
   const visiblePages = isPlayerMode
