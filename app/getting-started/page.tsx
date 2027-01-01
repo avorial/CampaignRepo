@@ -19,7 +19,7 @@ const steps: Step[] = [
       <>
         <p className="muted">
           Open the app and sign in. A first-run admin account is seeded as <code>admin</code> / <code>admin</code>;
-          you&apos;ll be asked to set a real password before anything else. Or <Link href="/register">create your own account</Link>.
+          you&apos;ll be asked to set a real password before anything else.
         </p>
       </>
     )
@@ -62,8 +62,8 @@ const steps: Step[] = [
           content stripped. AI- and import-created pages land as <strong>unapproved</strong> and wait in the GM review queue.
         </p>
         <p className="muted">
-          Invite players from the campaign&apos;s Admin tab — they get a read-only portal at{" "}
-          <code>/campaigns/[id]/portal</code>.
+          Invite players from the campaign&apos;s Admin tab — they get a player portal at{" "}
+          <code>/campaigns/[id]/player</code>.
         </p>
       </>
     )
