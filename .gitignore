@@ -17,3 +17,4 @@ _foundry_conversion/
 # Campaign data — each campaign lives in its own repo, not here
 wiki/
 exports/
+verification/
