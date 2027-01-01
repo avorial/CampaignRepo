@@ -32,8 +32,9 @@ further: making CampaignRepo and Foundry feel like one product.
 
 > **Started 2026-12-28:** the [CampaignRepo Bridge](foundry/campaignrepo-bridge/README.md)
 > module brings wiki pages into Foundry as journals (1.1) and maps in as scenes
-> with linked pins (1.4). It is one-way. Still open: the live search panel in
-> 1.1, and everything that sends changes back to the repo.
+> with linked pins (1.4). It can also send Traveller stats back to the wiki.
+> Still open: the live search panel in 1.1, and sending any other change back to
+> the repo.
 
 ### 1.1 Wiki-in-Foundry Module - L
 

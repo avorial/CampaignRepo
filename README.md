@@ -11,6 +11,7 @@ Campaign content stays in portable Markdown, YAML, JSON, and media files. The ap
 - **Edit campaign files directly:** [Repository structure](#repository-structure) and [Refresh and repair](#refresh-and-repair).
 - **Connect an AI client:** [AI and MCP](#ai-and-mcp).
 - **Follow development:** [Roadmap](ROADMAP.md) and [future ideas](ROADMAP-IDEAS.md).
+- **Contribute code:** [Contributing](CONTRIBUTING.md) and the [technical docs](docs/README.md).
 
 ## What You Can Do
 
@@ -41,7 +42,7 @@ More views: [page editor](docs/screenshots/editor.png), [GM review queue](docs/s
 
 ## Quick Start
 
-Install the project dependencies and start the development server:
+Install the project dependencies and start the development server. [CONTRIBUTING.md](CONTRIBUTING.md) says which Node version to use.
 
 ```bash
 npm install
