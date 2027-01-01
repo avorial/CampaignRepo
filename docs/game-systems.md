@@ -130,7 +130,7 @@ A new built-in system touches these places.
 | `FAMILY_BY_GAME` in [lib/demo-research.ts](../lib/demo-research.ts) | Demo style | Yes |
 | `DEMO_KITS` in [lib/demo-data.ts](../lib/demo-data.ts) | Demo campaign. Give the kit its `sheet` too: `tests/system-sheets-3.test.ts` fails without it | Yes, for the kit but not its `sheet` |
 | [scripts/build-packs.mjs](../scripts/build-packs.mjs), then run it | Starter templates; without them the system gets Custom's | No |
-| A `render...` and `expand...` pair in [lib/markdown.ts](../lib/markdown.ts), and a call in `renderMarkdown` | A character sheet | No |
+| A sheet module like [Alien](../lib/game-systems/alien/index.ts), registered in [the sheet registry](../lib/game-systems/index.ts) | A character sheet | No |
 | [app/globals.css](../app/globals.css) | Sheet styles | No |
 | Insert and print buttons in the [page editor](<../app/campaigns/[id]/pages/[slug]/page-editor.tsx>) | A button that inserts the sheet, and printing it (optional) | No |
 | `tests/system-sheets*.test.ts` | A render test | No |
@@ -140,7 +140,7 @@ A system without a sheet of its own can skip the rows for the renderer, the styl
 
 For starter templates, change [scripts/build-packs.mjs](../scripts/build-packs.mjs), not `lib/template-packs.json`, which the script overwrites.
 
-After changing `lib/markdown.ts` or `app/globals.css`, run `npm run build:foundry` so the Foundry module renders the same sheet. See [CONTRIBUTING.md](../CONTRIBUTING.md).
+After changing a registered renderer, `lib/markdown.ts` or `app/globals.css`, run `npm run build:foundry` so the Foundry module renders the same sheet. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 Rules for a sheet:
 
