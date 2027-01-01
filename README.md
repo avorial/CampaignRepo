@@ -4,6 +4,8 @@ CampaignRepo is a self-hosted campaign manager for tabletop roleplaying games. I
 
 Campaign content stays in portable Markdown, YAML, JSON, and media files. The app adds editing, search, permissions, publishing, and optional AI assistance; you can still read and edit the repository without it.
 
+> **Developer handoff.** This checkout combines the local-first saves and guardrails branches. See the [roadmap](ROADMAP.md) for what is on main, what still needs testing and where to continue. Use a source build to try these changes.
+
 ## Start Here
 
 - **Run the app:** [Quick start](#quick-start) or [Docker](#docker).
@@ -30,7 +32,7 @@ Campaign content stays in portable Markdown, YAML, JSON, and media files. The ap
 | Portability | Local-folder or GitHub storage, import tools, and ZIP/JSON backups |
 | AI tools | Optional generation, campaign Q&A with citations, and an MCP endpoint for external clients |
 
-Any game can use the wiki. Built-in template packs cover fantasy, modern, science-fiction, and generic systems. Sheet features vary by system; Traveller currently has the most complete editor and dice-roller workflow. See [the game-system catalog](lib/templates.ts) and [the roadmap](ROADMAP.md) for current coverage and remaining work.
+Use **Custom** for your own page categories, fields, formulas, templates and theme. See [game systems](docs/game-systems.md) for the built-in character sheets, starter packs and limits of customization.
 
 ### Screenshots
 
@@ -42,10 +44,10 @@ More views: [page editor](docs/screenshots/editor.png), [GM review queue](docs/s
 
 ## Quick Start
 
-Install the project dependencies and start the development server. [CONTRIBUTING.md](CONTRIBUTING.md) says which Node version to use.
+Use Node.js 24 for this checkout. Run these commands from the repository root. You can start with a local campaign without connecting GitHub.
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -63,18 +65,25 @@ The account must change its password before using the dashboard or authenticated
 ### Development Commands
 
 ```bash
-npm run dev        # Development server
-npm run typecheck  # TypeScript checks
-npm test           # Vitest test suite
-npm run build      # Production build
-npm start          # Run the production build
+npm run typecheck
+npm run lint
+npm test
+CAMPAIGNREPO_DB=:memory: npm run build
+npx playwright install chromium
+npm run verify
 ```
 
-The application uses Next.js, React, TypeScript, and SQLite. Its database holds accounts, memberships, search data, page caches, and queued work.
+The build command above uses a temporary database in a POSIX shell. In PowerShell, run the build in a child process so the setting stays local to the build.
+
+```powershell
+pwsh -NoProfile -Command '$env:CAMPAIGNREPO_DB=":memory:"; npm.cmd run build'
+```
+
+Browser verification starts the built app with disposable data, signs in as a GM and a player, and writes screenshots to `verification/`. See [CONTRIBUTING.md](CONTRIBUTING.md) for generated files and review guidelines.
 
 ## Docker
 
-Run the published image:
+To run the published image from main, use the image Compose file. For this branch, use the source build below.
 
 ```bash
 docker compose -f docker-compose.image.yml up -d
@@ -302,11 +311,19 @@ The **Maintenance** menu in campaign settings groups search, synchronization, an
 | Sync now | Flush queued local page edits to Git |
 | Repair structure | Create missing required folders and starter files |
 
-When you edit an existing GitHub-backed page or character sheet, CampaignRepo saves the edit in SQLite on the server. Back up the database as well as the repository. Until sync completes, GitHub does not contain the latest edits.
+### How saves work
 
-The first change starts a 15-minute timer for the campaign. Later edits join the same batch without delaying it. Saving unchanged content skips the queue. Reverting all pending edits before upload cancels the batch. **Sync now** sends changes early. The page upload queue makes no GitHub requests when empty. Search and navigation indexes are updated separately after an upload. Check **Health** for failures and conflicts. A missing previously synced file stays pending until you restore it on GitHub.
+| Action | What happens |
+| --- | --- |
+| Edit an existing GitHub page or character sheet | The server saves to SQLite immediately. The first change starts a 15-minute upload window for that campaign. |
+| Save again before upload | Changes join the batch without resetting the timer. Reverting every edit before upload cancels the batch. |
+| Choose **Sync now** | Upload pending changes early. An empty page queue makes no GitHub requests. Index updates run separately. |
+| Edit a local-folder campaign | CampaignRepo writes directly to disk. |
+| Create a page, import, bulk edit or write through MCP | These operations go directly to storage. |
 
-A GM can edit a cached sheet while GitHub is unavailable. Players still need a live permission check. New pages, imports, bulk changes and MCP writes go directly to storage. Local-folder campaigns continue to write files directly.
+**Saved locally** means the server has your edit. Until synchronization finishes, GitHub may still have the previous version. Check **Health** for pending work, errors and conflicts. If a previously synced file is missing, restore it on GitHub before retrying.
+
+A GM can edit a cached sheet during a GitHub outage. Player sheet edits require a live permission check. Keep a separate backup of the server database to protect unsynced edits.
 
 Generated indexes can be rebuilt. Do not replace real campaign content with an index snapshot.
 
@@ -336,6 +353,6 @@ Review generated facts, links, and visibility before sharing them. An index refr
 
 ## Project Status
 
-CampaignRepo has a broad working feature set, with ongoing work on synchronization, recovery, imports, and system-specific sheets. Some map controls and collaboration features remain partial. The [roadmap](ROADMAP.md) distinguishes shipped features from unfinished work.
+See the [roadmap](ROADMAP.md) for release priorities, game-system coverage and the development handoff.
 
 The software is licensed under the [MIT License](LICENSE). Campaign content and third-party game material retain their own applicable rights and licenses.
