@@ -65,7 +65,7 @@ The build uses an in-memory database so that parallel build workers don't lock t
 
 A few tests are slow on a busy machine, so [vitest.config.ts](vitest.config.ts) gives each test and setup hook 30 seconds.
 
-GitHub runs the type check and the tests on every pull request, on Node 24, and builds the Docker image. A new image is published only after the type check and the tests pass. See [the CI workflow](.github/workflows/ci.yml).
+GitHub runs three checks on every pull request, on Node 24: the type check, the tests, and a check that the generated files below match their sources. It also builds the Docker image. A new image is published only after the three checks pass. See [the CI workflow](.github/workflows/ci.yml).
 
 ## Generated files
 
@@ -78,7 +78,7 @@ Don't edit these by hand. Change the source and run the command.
 | `foundry/campaignrepo-bridge/styles/wiki.css` | `app/globals.css` | `npm run build:foundry` |
 | `foundry/campaignrepo-bridge.zip` | `foundry/campaignrepo-bridge/` | `npm run build:foundry` |
 
-For template packs, change the script, not the JSON, and check the diff after running it. The JSON has a `## Player Notes` heading in The King in Yellow's character sheet that the script doesn't, so put that heading back. [docs/game-systems.md](docs/game-systems.md) has more.
+For template packs, change the script, not the JSON. [docs/game-systems.md](docs/game-systems.md) has more.
 
 When a change affects the Foundry module, raise `version` in [module.json](foundry/campaignrepo-bridge/module.json) so Foundry offers the update. The [module's README](foundry/campaignrepo-bridge/README.md) has more.
 
