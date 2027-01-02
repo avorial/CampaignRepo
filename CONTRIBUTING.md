@@ -65,6 +65,8 @@ The build uses an in-memory database so that parallel build workers don't lock t
 
 A few tests are slow on a busy machine, so [vitest.config.ts](vitest.config.ts) gives each test and setup hook 30 seconds.
 
+GitHub runs the type check and the tests on every pull request, on Node 24, and builds the Docker image. A new image is published only after the type check and the tests pass. See [the CI workflow](.github/workflows/ci.yml).
+
 ## Generated files
 
 Don't edit these by hand. Change the source and run the command.
