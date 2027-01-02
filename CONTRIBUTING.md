@@ -40,7 +40,7 @@ Tests use Vitest and live in `tests/`. They run against an in-memory database:
 
 ```ts
     env: { CAMPAIGNREPO_DB: ":memory:" },
-    include: ["tests/**/*.test.ts"]
+    include: ["tests/**/*.test.ts"],
 ```
 
 Route tests replace modules such as `@/lib/auth`, `@/lib/db` and `@/lib/storage` with mocks. [tests/pages-route.test.ts](tests/pages-route.test.ts) is an example.
@@ -63,11 +63,7 @@ CAMPAIGNREPO_DB=:memory: npm run build
 
 The build uses an in-memory database so that parallel build workers don't lock the same file. The [Dockerfile](Dockerfile) does the same. The command is written for a Unix shell. In another shell, set `CAMPAIGNREPO_DB` to `:memory:` first, then run `npm run build`.
 
-On a busy machine a few slow tests can take longer than Vitest's 5 second limit. This tells you whether the failure is real:
-
-```bash
-npx vitest run --testTimeout=60000
-```
+A few tests are slow on a busy machine, so [vitest.config.ts](vitest.config.ts) gives each test and setup hook 30 seconds.
 
 ## Generated files
 
