@@ -384,6 +384,8 @@ ${kingYellowGeneralAbilityRows()}
 </aside>
 </div>
 
+## Player Notes
+
 :::gm
 ## GM Notes
 

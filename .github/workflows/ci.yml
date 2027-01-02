@@ -1,0 +1,106 @@
+name: CI
+
+# Runs on every pull request, and again before the image is published
+# (docker-image.yml calls this workflow).
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run. Every other run gets a
+# group of its own, so a publish is never cancelled or queued.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check types
+        run: npm run typecheck
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+  generated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate the template packs
+        run: node scripts/build-packs.mjs
+
+      - name: Build the Foundry module
+        run: npm run build:foundry
+
+      - name: Check that the generated files match their sources
+        run: |
+          # Staging first makes a deleted generated file show up as a difference.
+          git add --all
+          if ! git diff --cached --exit-code; then
+            files=$(git diff --cached --name-only | paste -sd ' ' -)
+            echo "::error::A generated file doesn't match its source: $files. Don't edit generated files by hand: change the source, run 'node scripts/build-packs.mjs' and 'npm run build:foundry', and commit the result. See Generated files in CONTRIBUTING.md."
+            exit 1
+          fi
+
+  image:
+    # The publish workflow builds the image itself, so only pull requests need this.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
