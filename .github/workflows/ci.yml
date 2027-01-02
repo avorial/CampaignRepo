@@ -78,8 +78,11 @@ jobs:
 
       - name: Check that the generated files match their sources
         run: |
-          if ! git diff --exit-code; then
-            echo "::error::A generated file doesn't match its source. Don't edit generated files by hand: change the source, run 'node scripts/build-packs.mjs' and 'npm run build:foundry', and commit the result."
+          # Staging first makes a deleted generated file show up as a difference.
+          git add --all
+          if ! git diff --cached --exit-code; then
+            files=$(git diff --cached --name-only | paste -sd ' ' -)
+            echo "::error::A generated file doesn't match its source: $files. Don't edit generated files by hand: change the source, run 'node scripts/build-packs.mjs' and 'npm run build:foundry', and commit the result. See Generated files in CONTRIBUTING.md."
             exit 1
           fi
 

@@ -61,6 +61,8 @@ npm test
 CAMPAIGNREPO_DB=:memory: npm run build
 ```
 
+If you changed a source listed under [Generated files](#generated-files), run its command too and commit the result.
+
 The build uses an in-memory database so that parallel build workers don't lock the same file. The [Dockerfile](Dockerfile) does the same. The command is written for a Unix shell. In another shell, set `CAMPAIGNREPO_DB` to `:memory:` first, then run `npm run build`.
 
 A few tests are slow on a busy machine, so [vitest.config.ts](vitest.config.ts) gives each test and setup hook 30 seconds.
@@ -79,6 +81,8 @@ Don't edit these by hand. Change the source and run the command.
 | `foundry/campaignrepo-bridge.zip` | `foundry/campaignrepo-bridge/` | `npm run build:foundry` |
 
 For template packs, change the script, not the JSON. [docs/game-systems.md](docs/game-systems.md) has more.
+
+An update to a package such as `marked` can change the Foundry files too. Run `npm run build:foundry` and commit the result.
 
 When a change affects the Foundry module, raise `version` in [module.json](foundry/campaignrepo-bridge/module.json) so Foundry offers the update. The [module's README](foundry/campaignrepo-bridge/README.md) has more.
 

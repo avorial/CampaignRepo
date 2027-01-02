@@ -138,7 +138,7 @@ A new built-in system touches these places.
 
 A system without a sheet of its own can skip the rows for the renderer, the styles, the buttons and the render test. Its demo kit still needs a `sheet`, but plain Markdown is enough, as in the `Burning Wheel` kit. In the table at the end, write `none yet` as its sheet block.
 
-For starter templates, change [scripts/build-packs.mjs](../scripts/build-packs.mjs), not `lib/template-packs.json`, which the script overwrites.
+For starter templates, change [scripts/build-packs.mjs](../scripts/build-packs.mjs), run `node scripts/build-packs.mjs` and commit both files. Don't edit `lib/template-packs.json`: the script overwrites it.
 
 After changing `lib/markdown.ts` or `app/globals.css`, run `npm run build:foundry` so the Foundry module renders the same sheet. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 
