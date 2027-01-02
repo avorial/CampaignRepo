@@ -4,9 +4,11 @@ How to set up CampaignRepo, change it and check your change. The [README](README
 
 ## Node version
 
-Use Node 22.13 or later in the 22 line. Node 20.19 or later in the 20 line also works.
+Use Node 24, the version the Docker image runs. Node 22.13 or later in the 22 line and Node 20.19 or later in the 20 line also work. `engines` in [package.json](package.json) lists the same three lines.
 
-Newer versions don't work smoothly yet. `better-sqlite3` 11 has no ready-made build for them, so Node 24 has to compile it, and the install failed on Node 26.
+`better-sqlite3` has no ready-made build for Node 20, so `npm ci` compiles it there. That needs Python 3, `make` and a C++ compiler.
+
+Node 26 isn't supported yet. The app builds on it, but the tests in `tests/article-ui.test.ts` fail because Node's own `localStorage` global gets in the way.
 
 ## Set up
 
